@@ -44,6 +44,8 @@ fn vs(@location(0) prof: vec4<f32>, @location(1) cs: vec2<f32>,
     } else if (species == 2u) {                                                         // alerce dorado
         col = vec3<f32>(0.17, 0.11, 0.024) * (0.8 + 0.4 * hue);
     }
+    // En clima cálido el follaje sigue verde.
+    col = mix(col, vec3<f32>(0.045, 0.078, 0.028) * (0.7 + 0.6 * hue), G.cloud.w * select(0.85, 0.0, species == 0u));
     o.color = col;
     o.info = vec2<f32>(y, select(0.16, select(0.22, 0.42, species == 0u), conifer));
     return o;
@@ -55,7 +57,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let world = in.rel + G.cam_pos.xyz;
     let noise = textureSampleLevel(noise_tex, rep_samp, world.xz / 9.0 + world.y * 0.13, 0.0);
     // Nieve posada en las ramas, más en lo alto y en lo que mira hacia arriba.
-    let snow = smoothstep(0.45, 0.95, n.y * 0.5 + in.info.x * 0.35 + noise.a * 0.7) * in.info.y;
+    let snow = smoothstep(0.45, 0.95, n.y * 0.5 + in.info.x * 0.35 + noise.a * 0.7) * in.info.y * smoothstep(0.35, 0.65, snow_amount(world.y, 0.0));
     var albedo = mix(in.color * (0.6 + 0.8 * noise.g), vec3<f32>(0.86, 0.88, 0.93), snow);
     albedo *= mix(0.4, 1.0, smoothstep(0.0, 0.8, in.info.x)); // la copa se sombrea a sí misma
 

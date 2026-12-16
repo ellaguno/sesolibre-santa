@@ -80,6 +80,13 @@ struct App {
     sound: Option<crate::audio::output::Output>,
     keys: HashSet<KeyCode>,
     last_cursor: Option<(f64, f64)>,
+    cursor: (f32, f32),
+    /// Botón izquierdo apretado: de dónde salió el arrastre.
+    drag: Option<(f32, f32)>,
+    /// El ratón dirige sin apretar nada, medido desde el centro de la ventana.
+    mouse_fly: bool,
+    /// Segundos de acelerador pendientes por la rueda.
+    wheel: f32,
     start_time: Instant,
     last_frame: Instant,
     fps_frames: u32,
@@ -114,15 +121,35 @@ impl App {
         any(pos) - any(neg)
     }
 
+    /// Mando del ratón: (giro, subida), cada uno de -1 a 1.
+    fn stick(&self) -> (f32, f32) {
+        let Some(st) = &self.state else { return (0.0, 0.0) };
+        let (w, h) = (st.config.width as f32, st.config.height as f32);
+        let from = match self.drag {
+            Some(p) => p,
+            None if self.mouse_fly && !self.game.looking => (w * 0.5, h * 0.5),
+            None => return (0.0, 0.0),
+        };
+        // Recorrido completo a un cuarto de la altura; zona muerta al centro.
+        let shape = |d: f32| {
+            let t = d / (h * 0.25);
+            (t.signum() * ((t.abs() - 0.06) / 0.94).max(0.0).powf(1.3)).clamp(-1.0, 1.0)
+        };
+        (shape(self.cursor.0 - from.0), shape(from.1 - self.cursor.1))
+    }
+
     fn redraw(&mut self) {
         use KeyCode::*;
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
+        let (mx, my) = self.stick();
+        let notch = if self.wheel.abs() > 1e-4 { self.wheel.signum() * (self.wheel.abs() / dt.max(1e-3)).min(1.0) } else { 0.0 };
+        self.wheel -= notch * dt;
         let controls = Controls {
-            turn: self.axis(&[KeyD, ArrowRight], &[KeyA, ArrowLeft]),
-            climb: self.axis(&[KeyS, ArrowDown], &[KeyW, ArrowUp]),
-            throttle: self.axis(&[KeyR], &[KeyF]),
+            turn: (self.axis(&[KeyD, ArrowRight], &[KeyA, ArrowLeft]) + mx).clamp(-1.0, 1.0),
+            climb: (self.axis(&[KeyS, ArrowDown], &[KeyW, ArrowUp]) + my).clamp(-1.0, 1.0),
+            throttle: (self.axis(&[KeyR], &[KeyF]) + notch).clamp(-1.0, 1.0),
             boost: self.keys.contains(&ShiftLeft),
         };
 
@@ -148,6 +175,10 @@ impl App {
         if let Some(out) = &self.sound {
             if let Ok(mut s) = out.shared.lock() {
                 s.scene = self.game.scene(&st.renderer);
+                let on = self.game.music;
+                if let Some(e) = s.engine.as_mut().filter(|e| e.music != on) {
+                    e.set_music(on);
+                }
             }
         }
         let (w, h) = (st.config.width, st.config.height);
@@ -254,8 +285,20 @@ impl ApplicationHandler for App {
                             (KeyCode::Escape, false) => event_loop.exit(),
                             (KeyCode::KeyM | KeyCode::Tab, false) if !event.repeat => g.open_menu(),
                             (KeyCode::KeyV, false) if !event.repeat => g.view = g.view.next(),
-                            (KeyCode::KeyP, false) if !event.repeat => g.auto = !g.auto,
-                            (KeyCode::KeyN, false) if !event.repeat => g.next_routine(),
+                            (KeyCode::KeyN, false) if !event.repeat => {
+                                g.next_routine();
+                                self.mouse_fly = false;
+                            }
+                            (KeyCode::KeyB, _) if !event.repeat => g.music = self.sound.is_some() && !g.music,
+                            (KeyCode::KeyC, false) if !event.repeat => {
+                                self.mouse_fly = !self.mouse_fly;
+                                g.tell(if self.mouse_fly { "MOUSE AL MANDO" } else { "MOUSE LIBRE" });
+                                g.auto = !self.mouse_fly && g.auto;
+                            }
+                            (KeyCode::KeyP, false) if !event.repeat => {
+                                g.auto = !g.auto;
+                                self.mouse_fly = false;
+                            }
                             (KeyCode::KeyH, false) if !event.repeat => g.show_hud = !g.show_hud,
                             _ => {}
                         }
@@ -268,12 +311,45 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(false) => {
                 self.keys.clear();
                 self.game.looking = false;
+                self.drag = None;
+                self.mouse_fly = false;
             }
             WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => {
                 self.game.looking = state == ElementState::Pressed;
                 self.last_cursor = None;
             }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                let size = self.state.as_ref().map(|s| (s.config.width as f32, s.config.height as f32));
+                match (state, size) {
+                    (ElementState::Pressed, Some((w, h))) if self.game.menu.is_some() => {
+                        if self.game.menu_point(self.cursor.0, self.cursor.1, w, h) {
+                            self.mouse_fly = false;
+                            self.game.menu_accept();
+                        }
+                    }
+                    (ElementState::Pressed, _) => self.drag = Some(self.cursor),
+                    _ => self.drag = None,
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let notches = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => y,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
+                };
+                if self.game.menu.is_some() {
+                    if notches.abs() >= 1.0 {
+                        self.game.menu_move(-notches.signum() as i32);
+                    }
+                } else {
+                    // Cada muesca cambia unos 16 km/h.
+                    self.wheel = (self.wheel + notches * 0.15).clamp(-1.2, 1.2);
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = (position.x as f32, position.y as f32);
+                if let Some(st) = &self.state {
+                    self.game.menu_point(self.cursor.0, self.cursor.1, st.config.width as f32, st.config.height as f32);
+                }
                 if self.game.looking {
                     if let Some((lx, ly)) = self.last_cursor {
                         self.game.head.0 = (self.game.head.0 + (position.x - lx) as f32 * 0.003).clamp(-2.6, 2.6);
@@ -282,6 +358,7 @@ impl ApplicationHandler for App {
                     self.last_cursor = Some((position.x, position.y));
                 }
             }
+            WindowEvent::Occluded(hidden) => log::debug!("ventana tapada: {hidden}"),
             WindowEvent::RedrawRequested => self.redraw(),
             _ => {}
         }
@@ -315,6 +392,10 @@ pub fn run(settings: Settings, start: Start, cloud_steps: u32) -> Result<()> {
         start,
         keys: HashSet::new(),
         last_cursor: None,
+        cursor: (0.0, 0.0),
+        drag: None,
+        mouse_fly: false,
+        wheel: 0.0,
         start_time: now,
         last_frame: now,
         fps_frames: 0,

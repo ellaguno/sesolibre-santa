@@ -1,7 +1,10 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod astro;
 mod audio;
 mod autopilot;
 mod camera;
+mod climate;
 mod game;
 mod hud;
 mod places;
@@ -146,17 +149,19 @@ const HELP: &str = "trineo [opciones]
 
 Sin --capture abre la ventana. Arranca con el piloto automático, que encadena
 rutinas: reparto, vuelo rasante, sobre las nubes, aterrizaje y viaje.
-  P piloto automático sí/no · N siguiente rutina · M destinos (flechas y Enter)
+  P piloto automático sí/no · N siguiente rutina · M destinos (flechas y Enter, o clic)
+  Mouse: arrastrar con el botón izquierdo dirige · rueda cambia la velocidad ·
+    botón derecho mira alrededor · C deja el mouse al mando sin apretar botones
   A/D o ←/→ girar · W/S o ↑/↓ picar/subir · R/F acelerar/frenar · Shift turbo
     (tocar un mando quita el piloto; para aterrizar, bajar despacio hasta la nieve;
      para despegar, acelerar con R y tirar con S)
-  V cambiar de vista · H letrero · botón derecho + ratón mirar alrededor · Esc salir
+  B música sí/no · V cambiar de vista · H ayuda y datos en pantalla · Esc salir
 
 Juego:
   --manual                arranca con el mando manual
   --routine RUTINA        reparto, rasante, nubes, aterrizaje o viaje
   --goto LUGAR            salta al arrancar a un destino de la lista (p. ej. Praga)
-  --hud / --no-hud        letrero en pantalla (sí en ventana, no en captura)
+  --hud / --no-hud        ayuda y datos en pantalla (no por omisión: están en el tablero)
   --menu                  con --capture: muestra la lista de destinos
 
 Sonido (villancicos arreglados con un sintetizador propio; con --capture se
@@ -291,6 +296,11 @@ fn parse_args() -> Result<Args> {
             "--melody" => a.melody = Some(val()?),
             "--alt" => a.alt = val()?.parse()?,
             "--fur" => a.fur = val()?.parse()?,
+            // Para empaquetar: escribe el icono y sale.
+            "--icon" => {
+                capture::write_png(std::path::Path::new(&val()?), 1024, 1024, &team::panel::icon(1024))?;
+                std::process::exit(0);
+            }
             "-h" | "--help" => {
                 println!("{HELP}");
                 std::process::exit(0);
@@ -301,7 +311,20 @@ fn parse_args() -> Result<Args> {
     Ok(a)
 }
 
+/// En Windows el programa no abre consola propia; si se lanzó desde una, la usa.
+#[cfg(windows)]
+fn attach_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(pid: u32) -> i32;
+    }
+    // SAFETY: llamada sin punteros; si no hay consola madre, falla sin efecto.
+    unsafe { AttachConsole(u32::MAX) };
+}
+
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    attach_console();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,trineo=info")).init();
     let args = parse_args()?;
     let sky = args.settings.sky(0.0);
@@ -317,7 +340,7 @@ fn main() -> Result<()> {
         routine: args.routine,
         manual: args.manual,
         frozen: args.capture_dir.is_some() || args.video.is_some(),
-        hud: args.hud.unwrap_or(args.capture_dir.is_none() && args.video.is_none()),
+        hud: args.hud.unwrap_or(false),
         menu: args.menu,
         goto: args.goto,
         quality: args.quality,

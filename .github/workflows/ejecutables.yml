@@ -45,12 +45,64 @@ jobs:
           case "$RUNNER_OS" in
             Linux)   cp target/x86_64-unknown-linux-gnu/release/trineo "$d/"; strip "$d/trineo" ;;
             Windows) cp target/x86_64-pc-windows-msvc/release/trineo.exe "$d/" ;;
-            macOS)   lipo -create -output "$d/trineo" target/*-apple-darwin/release/trineo
-                     codesign --force --sign - "$d/trineo" ;;
+            macOS)   lipo -create -output "$d/trineo" target/*-apple-darwin/release/trineo ;;
           esac
           cp README.md LICENSE "$d/"
           cp assets/audio/CREDITOS.md "$d/CREDITOS-MUESTRAS.md"
-          if [ "$RUNNER_OS" = Windows ]; then 7z a "$d.zip" "$d"; else tar czf "$d.tar.gz" "$d"; fi
+          case "$RUNNER_OS" in
+            Linux)   tar czf "$d.tar.gz" "$d" ;;
+            Windows) 7z a "$d.zip" "$d" ;;
+          esac
+          echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+
+      # La identidad de la aplicación sale de Partner Center (variables del
+      # repositorio). El paquete va sin firma: lo firma Microsoft Store.
+      - name: MSIX para Microsoft Store
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSIX_NAME: ${{ vars.MSIX_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY: ${{ vars.MSIX_PUBLISHER_DISPLAY }}
+          MSIX_DISPLAY: ${{ vars.MSIX_DISPLAY }}
+        run: ./empaque/windows/empaquetar.ps1 -Exe trineo-nocturno-${{ matrix.nombre }}/trineo.exe -Version $env:VERSION -Out tienda-trineo-nocturno.msix
+
+      # Con los secretos de Apple el DMG sale firmado y notarizado; sin ellos,
+      # sale con firma local y macOS avisa al abrirlo.
+      - name: DMG para macOS
+        if: runner.os == 'macOS'
+        env:
+          CERT: ${{ secrets.APPLE_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          d="trineo-nocturno-${{ matrix.nombre }}"
+          if [ -n "$CERT" ]; then
+            llavero="$RUNNER_TEMP/firma.keychain-db"; clave=$(uuidgen)
+            printf %s "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security create-keychain -p "$clave" "$llavero"
+            security set-keychain-settings -lut 3600 "$llavero"
+            security unlock-keychain -p "$clave" "$llavero"
+            security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASSWORD" -k "$llavero" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$clave" "$llavero" >/dev/null
+            security list-keychains -d user -s "$llavero" login.keychain-db
+            rm "$RUNNER_TEMP/cert.p12"
+            FIRMA=$(security find-identity -v -p codesigning "$llavero" | awk '/Developer ID Application/{print $2; exit}')
+            [ -n "$FIRMA" ] || { echo "::error::El certificado no es «Developer ID Application»"; exit 1; }
+            export FIRMA
+          else
+            echo "::warning::Sin certificado de Apple: el DMG sale sin firma reconocida"
+          fi
+          empaque/macos/empaquetar.sh "$d/trineo" "$VERSION" "$d.dmg"
+          if [ -n "$CERT" ] && [ -n "$API_KEY" ]; then
+            printf %s "$API_KEY" > "$RUNNER_TEMP/api.p8"
+            xcrun notarytool submit "$d.dmg" --key "$RUNNER_TEMP/api.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" --wait --timeout 30m
+            rm "$RUNNER_TEMP/api.p8"
+            xcrun stapler staple "$d.dmg"
+            spctl -a -vv -t open --context context:primary-signature "$d.dmg"
+          fi
       # Las máquinas de GitHub no tienen tarjeta gráfica: esto usa un adaptador
       # por software. En Mac puede no haberlo, así que ahí solo informa.
       - name: Probar un cuadro
@@ -65,6 +117,13 @@ jobs:
           path: |
             trineo-nocturno-*.tar.gz
             trineo-nocturno-*.zip
+            trineo-nocturno-*.dmg
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: tienda-windows
+          path: tienda-trineo-nocturno.msix
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()

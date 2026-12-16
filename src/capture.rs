@@ -247,7 +247,7 @@ pub fn run(job: &Job) -> Result<()> {
     Ok(())
 }
 
-fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
+pub fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
     let mut enc = png::Encoder::new(BufWriter::new(File::create(path)?), width, height);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);

@@ -94,6 +94,8 @@ pub struct Renderer {
     hud_pipeline: wgpu::RenderPipeline,
     hud_buf: wgpu::Buffer,
     hud_count: u32,
+    /// Altitud de la nieve (m) y calidez del lugar (0..1).
+    pub climate: (f32, f32),
     pub terrain: Terrain,
     pub team: Team,
     pub town: Town,
@@ -490,7 +492,7 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let terrain = Terrain::new(device, &scene_layout, lat, lon);
-        let team = Team::new(device, &scene_layout);
+        let team = Team::new(device, queue, &scene_layout);
         let town = Town::new(device, &scene_layout, lat, lon);
 
         let targets = Self::make_targets(device, &layouts, &clamp_samp, &noise_base, &noise_detail, width, height);
@@ -521,6 +523,7 @@ impl Renderer {
             hud_pipeline,
             hud_buf,
             hud_count: 0,
+            climate: (400.0, 0.0),
             terrain,
             team,
             town,
@@ -642,7 +645,7 @@ impl Renderer {
             sun_dir: frame.sky.sun_dir.normalize().extend(MOON_RADIUS * frame.moon_scale).to_array(),
             resolution: [self.width as f32, self.height as f32, frame.cloud_cover, frame.cloud_steps as f32],
             wind: [frame.wind.x, frame.wind.y, frame.frame as f32, px_per_rad],
-            cloud: [frame.cloud_layer.0, frame.cloud_layer.1, 0.0, 0.0],
+            cloud: [frame.cloud_layer.0, frame.cloud_layer.1, self.climate.0, self.climate.1],
         };
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         let t = &self.targets;
@@ -667,6 +670,7 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.stars_buf.slice(..));
             pass.draw(0..4, 0..self.star_count);
             self.town.draw_effects(&mut pass);
+            self.team.draw_panel(&mut pass);
         }
         {
             let mut pass = color_pass(encoder, "nubes", &t.cloud_view, CLEAR, None);

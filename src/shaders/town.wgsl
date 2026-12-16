@@ -72,6 +72,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     var extra = vec3<f32>(0.0);   // irradiancia añadida (farolas)
     var spec = vec3<f32>(0.0);
     let grain = textureSampleLevel(noise_tex, rep_samp, world.xz / 9.0, 0.0);
+    let snowy = smoothstep(0.35, 0.65, snow_amount(world.y, (textureSampleLevel(noise_tex, rep_samp, world.xz / 2300.0, 0.0).r - 0.5) * 0.5));
 
     if (kind == WALL) {
         let hb = f32(in.seed.x) / 255.0;
@@ -134,7 +135,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     } else if (kind == ROOF) {
         let patchy = textureSampleLevel(noise_tex, rep_samp, world.xz / 31.0, 0.0);
         let cover = smoothstep(0.25, 0.6, n.y + (patchy.g - 0.5) * 0.35) * (0.86 + 0.14 * patchy.r);
-        albedo = mix(albedo * (0.7 + 0.6 * grain.g), SNOW, cover);
+        albedo = mix(albedo * (0.7 + 0.6 * grain.g), SNOW, cover * snowy);
     } else if (kind == ROAD) {
         let half = f32(in.seed.x) / 8.0;
         let is_path = (in.seed.y & 4u) != 0u;
@@ -143,13 +144,14 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         // Asfalto mojado con nieve pisada; por las rodadas queda más limpio.
         let slush = textureSampleLevel(noise_tex, rep_samp, vec2<f32>(in.uv.x / 14.0, in.uv.y / 3.0), 0.0);
         let tracks = smoothstep(0.55, 0.2, abs(fract(across / max(half, 1.0) * 1.0) - 0.5) * 2.0);
-        var surface = mix(vec3<f32>(0.06, 0.06, 0.065), SNOW * 0.55, clamp(slush.r * 1.1 - 0.25 - 0.3 * tracks, 0.0, 1.0));
-        if (is_path) { surface = SNOW * (0.5 + 0.2 * slush.g); }
+        var surface = mix(vec3<f32>(0.06, 0.06, 0.065), SNOW * 0.55, clamp(slush.r * 1.1 - 0.25 - 0.3 * tracks, 0.0, 1.0) * snowy);
+        if (is_path) { surface = mix(vec3<f32>(0.17, 0.15, 0.13), SNOW, snowy) * (0.5 + 0.2 * slush.g); }
         if ((in.seed.y & 2u) != 0u) {
             let dash = step(across, 0.09) * step(fract(in.uv.x / 9.0), 0.45);
             surface = mix(surface, vec3<f32>(0.45), dash * 0.7);
         }
-        albedo = mix(SNOW, surface, lane);
+        // La orilla: nieve amontonada, o banqueta de piedra donde no nieva.
+        albedo = mix(mix(vec3<f32>(0.10, 0.095, 0.085) * (0.7 + 0.6 * grain.g), SNOW, snowy), surface, lane);
         // Charco de luz bajo cada farola.
         if ((in.seed.y & 1u) != 0u) {
             let spacing = f32(in.seed.z);
@@ -182,9 +184,9 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         extra = WARM * 0.5;
     } else if (kind == SOLID) {
         // Nieve posada sobre los coches estacionados.
-        if (in.seed.x == 1u) { albedo = mix(albedo, SNOW, smoothstep(0.5, 0.9, n.y) * 0.85); spec = sample_sky(reflect(v, n)) * 0.04; }
+        if (in.seed.x == 1u) { albedo = mix(albedo, SNOW, smoothstep(0.5, 0.9, n.y) * 0.85 * snowy); spec = sample_sky(reflect(v, n)) * 0.04; }
     } else if (kind == FOLIAGE) {
-        let cover = smoothstep(0.1, 0.55, n.y + (grain.g - 0.5) * 0.5) * 0.6;
+        let cover = smoothstep(0.1, 0.55, n.y + (grain.g - 0.5) * 0.5) * 0.6 * snowy;
         albedo = mix(albedo * (0.7 + 0.6 * grain.r), SNOW, cover);
     }
 

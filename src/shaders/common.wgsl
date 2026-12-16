@@ -12,7 +12,7 @@ struct Globals {
     sun_dir: vec4<f32>,          // xyz hacia el sol, w radio angular de la luna (rad)
     resolution: vec4<f32>,       // xy píxeles, z cobertura de nubes, w pasos de nube
     wind: vec4<f32>,             // xy desplazamiento acumulado del viento (m), z nº de cuadro, w píxeles por radián
-    cloud: vec4<f32>,            // x base, y cima de la capa de nubes (m)
+    cloud: vec4<f32>,            // x base, y cima de la capa de nubes (m), z altitud de la nieve (m), w calidez 0..1
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
@@ -109,6 +109,12 @@ fn sample_sky(dir: vec3<f32>) -> vec3<f32> {
 }
 
 // ---------------------------------------------------------------- mundo
+// Cuánta nieve aguanta a una altitud: 0.5 justo en la línea de nieve del mes.
+// `vary` (-0.5..0.5) rompe el borde.
+fn snow_amount(height_m: f32, vary: f32) -> f32 {
+    return clamp(0.5 + (height_m - G.cloud.z) / 500.0 + vary, 0.0, 1.0);
+}
+
 const EARTH_R: f32 = 6371000.0;
 
 // Curvatura terrestre sobre posiciones relativas a la cámara: lo lejano se

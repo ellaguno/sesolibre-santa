@@ -45,6 +45,12 @@ impl Projection {
         ((key.x as f64 / n - self.u0) * self.scale, (key.y as f64 / n - self.v0) * self.scale, self.scale / n)
     }
 
+    /// Latitud y longitud en grados del punto de mundo (x, z).
+    pub fn lat_lon(&self, x: f64, z: f64) -> (f64, f64) {
+        let v = z / self.scale + self.v0;
+        ((PI * (1.0 - 2.0 * v)).sinh().atan().to_degrees(), (x / self.scale + self.u0) * 360.0 - 180.0)
+    }
+
     /// Tesela de nivel `z` que contiene el punto de mundo (x, z).
     pub fn tile_at(&self, z: u8, x: f64, zz: f64) -> TileKey {
         let n = (1u64 << z) as f64;

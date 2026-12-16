@@ -1,5 +1,6 @@
 //! El tiro: ocho renos enganchados de dos en dos, el trineo y sus correas.
 
+pub mod panel;
 mod reindeer;
 mod sdf;
 pub mod sleigh;
@@ -8,7 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
-use crate::renderer::{fullscreen, l_uniform, layout, pipeline, shader, PipeSpec, HDR_FORMAT};
+use crate::renderer::{fullscreen, l_tex, l_uniform, layout, pipeline, shader, PipeSpec, HDR_FORMAT};
 use reindeer::{Gait, BONES};
 use sdf::{Material, SkinVertex};
 
@@ -55,7 +56,7 @@ impl SleighPose {
 struct TeamUniform {
     bones: [[[f32; 4]; 4]; BODIES * BONES],
     info: [[f32; 4]; BODIES],
-    lights: [[f32; 4]; 2],
+    lights: [[f32; 4]; 3],
     flow: [f32; 4],
 }
 
@@ -74,6 +75,16 @@ pub struct Team {
     sleigh_vbuf: wgpu::Buffer,
     sleigh_ibuf: wgpu::Buffer,
     sleigh_indices: u32,
+    metal_vbuf: wgpu::Buffer,
+    metal_ibuf: wgpu::Buffer,
+    metal_indices: u32,
+    decal_pipeline: wgpu::RenderPipeline,
+    decal_bind: wgpu::BindGroup,
+    decal_vbuf: wgpu::Buffer,
+    decal_count: u32,
+    needles: panel::Needles,
+    /// Lecturas que muestra el tablero.
+    pub dash: panel::Dash,
     ribbon_vbuf: wgpu::Buffer,
     ribbon_count: u32,
     phases: [f32; REINDEER],
@@ -86,10 +97,11 @@ fn seeded(i: usize, salt: f32) -> f32 {
 }
 
 impl Team {
-    pub fn new(device: &wgpu::Device, scene_layout: &wgpu::BindGroupLayout) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, scene_layout: &wgpu::BindGroupLayout) -> Self {
         let t0 = std::time::Instant::now();
         let model = reindeer::build();
         let (sleigh_verts, sleigh_idx) = sleigh::build();
+        let (metal_verts, metal_idx) = panel::build();
         log::info!(
             "modelos generados en {:.0} ms: reno {} triángulos, trineo {}",
             t0.elapsed().as_secs_f32() * 1000.0,
@@ -127,6 +139,41 @@ impl Team {
         let pipeline_main = pipeline(device, spec(Some(wgpu::Face::Back)));
         let ribbon_pipeline = pipeline(device, spec(None));
 
+        // Calcas del tablero: alfa premultiplicado, sin escribir profundidad.
+        let decal_layout = layout(device, "tablero", &[
+            l_tex(0, wgpu::TextureViewDimension::D2, false),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ]);
+        let samp = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("tablero"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let decal_bind = crate::renderer::bind(device, "tablero", &decal_layout, &[
+            wgpu::BindingResource::TextureView(&panel::atlas(device, queue)),
+            wgpu::BindingResource::Sampler(&samp),
+        ]);
+        let decal_module = shader(device, "panel", include_str!("../shaders/panel.wgsl"), true);
+        let decal_layouts = [scene_layout, &team_layout, &decal_layout];
+        let decal_pipeline = pipeline(device, PipeSpec {
+            depth: Some((false, wgpu::CompareFunction::GreaterEqual)),
+            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<panel::PanelVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &panel::ATTRS,
+            })],
+            ..fullscreen("panel", &decal_layouts, &decal_module, HDR_FORMAT)
+        });
+
         let buf = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
         let ribbon_vbuf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("correas"),
@@ -148,6 +195,20 @@ impl Team {
             sleigh_vbuf: buf("trineo", bytemuck::cast_slice(&sleigh_verts), wgpu::BufferUsages::VERTEX),
             sleigh_ibuf: buf("trineo", bytemuck::cast_slice(&sleigh_idx), wgpu::BufferUsages::INDEX),
             sleigh_indices: sleigh_idx.len() as u32,
+            metal_vbuf: buf("tablero", bytemuck::cast_slice(&metal_verts), wgpu::BufferUsages::VERTEX),
+            metal_ibuf: buf("tablero", bytemuck::cast_slice(&metal_idx), wgpu::BufferUsages::INDEX),
+            metal_indices: metal_idx.len() as u32,
+            decal_pipeline,
+            decal_bind,
+            decal_vbuf: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("calcas"),
+                size: (panel::MAX_VERTS * std::mem::size_of::<panel::PanelVertex>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            decal_count: 0,
+            needles: Default::default(),
+            dash: Default::default(),
             ribbon_vbuf,
             ribbon_count: 0,
             // Las parejas van casi a compás; las filas, desfasadas entre sí.
@@ -220,9 +281,14 @@ impl Team {
             let flicker = 1.0 + 0.05 * (time * 9.0 + i as f32 * 2.0).sin() + 0.04 * (time * 23.0 + i as f32).sin();
             u.lights[i] = rel(s.to_world(*l)).extend(0.16 * flicker).to_array();
         }
+        u.lights[2] = rel(s.to_world(panel::GLOW)).extend(0.05).to_array();
         // El pelo se acuesta hacia atrás por el viento de la marcha y cae por su peso.
         u.flow = (q * Vec3::new(0.0, -0.55, 0.65)).normalize().extend(0.0).to_array();
         queue.write_buffer(&self.ubuf, 0, bytemuck::bytes_of(&u));
+
+        let decals = self.needles.update(&self.dash, dt, time);
+        self.decal_count = decals.len() as u32;
+        queue.write_buffer(&self.decal_vbuf, 0, bytemuck::cast_slice(&decals));
 
         // Correas: lanza central, tirantes de cada reno y las dos riendas.
         let leather = Material { color: Vec3::new(0.035, 0.016, 0.01), gloss: 0.3, emissive: 0.0, fur: 0.0 };
@@ -278,5 +344,22 @@ impl Team {
         pass.set_vertex_buffer(0, self.ribbon_vbuf.slice(..));
         let first = (RIBBON_BODY * 32) as u32;
         pass.draw(0..self.ribbon_count, first..first + 1);
+
+        pass.set_vertex_buffer(0, self.metal_vbuf.slice(..));
+        pass.set_index_buffer(self.metal_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+        let first = (SLEIGH_BODY * 32) as u32;
+        pass.draw_indexed(0..self.metal_indices, 0, first..first + 1);
+    }
+
+    /// Carátulas y agujas; van después de todo lo opaco.
+    pub fn draw_panel(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if !self.visible {
+            return;
+        }
+        pass.set_pipeline(&self.decal_pipeline);
+        pass.set_bind_group(1, &self.bind, &[]);
+        pass.set_bind_group(2, &self.decal_bind, &[]);
+        pass.set_vertex_buffer(0, self.decal_vbuf.slice(..));
+        pass.draw(0..self.decal_count, 0..1);
     }
 }

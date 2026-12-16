@@ -9,8 +9,8 @@ use super::sdf::{self, Material, Prim, Shape, SkinVertex};
 pub const EYE: Vec3 = Vec3::new(0.0, 1.66, 0.40);
 /// Donde se engancha el tiro.
 pub const HITCH: Vec3 = Vec3::new(0.0, 0.62, -1.30);
-/// Donde salen las riendas (las manos quedarían aquí).
-pub const REINS: [Vec3; 2] = [Vec3::new(0.16, 0.98, -0.70), Vec3::new(-0.16, 0.98, -0.70)];
+/// Argollas del tablero por donde salen las riendas.
+pub const REINS: [Vec3; 2] = [Vec3::new(0.40, 1.295, -0.90), Vec3::new(-0.40, 1.295, -0.90)];
 pub const LANTERNS: [Vec3; 2] = [Vec3::new(0.72, 1.14, -0.80), Vec3::new(-0.72, 1.14, -0.80)];
 
 const PAINT: usize = 0;
@@ -38,14 +38,14 @@ pub fn build() -> (Vec<SkinVertex>, Vec<u32>) {
 
     let mut p = vec![
         // Piso y asiento.
-        slab(PAINT, (0.58, -0.80), (0.58, 1.05), 0.62, 0.035),
+        slab(PAINT, (0.58, -0.80), (0.58, 1.05), 0.645, 0.035),
         bx(LEATHER, v(0.0, 0.80, 0.55), v(0.52, 0.06, 0.28), 0.05),
         bx(LEATHER, v(0.0, 1.10, 0.93), v(0.52, 0.24, 0.03), 0.05),
     ];
     // Frente curvo: sube y se enrosca hacia adelante.
     let dash = [(0.58, -0.80), (0.68, -1.02), (0.80, -1.16), (0.92, -1.20), (1.00, -1.13), (1.02, -1.00)];
     for w in dash.windows(2) {
-        p.push(slab(PAINT, w[0], w[1], 0.62, 0.03));
+        p.push(slab(PAINT, w[0], w[1], 0.645, 0.03));
     }
     // Respaldo alto que se abre hacia atrás.
     let back = [(0.58, 1.05), (0.95, 1.10), (1.35, 1.20), (1.62, 1.34)];

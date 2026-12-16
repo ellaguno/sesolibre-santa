@@ -6,7 +6,7 @@ const MAX_FUR: f32 = 0.12;
 struct Team {
     bones: array<mat4x4<f32>, 250>, // BODIES * BONES, ya relativas a la cámara
     info: array<vec4<f32>, 10>,     // x capas de pelo, y tinte, z semilla
-    lights: array<vec4<f32>, 2>,    // faroles: xyz relativo a la cámara, w intensidad
+    lights: array<vec4<f32>, 3>,    // faroles y tablero: xyz relativo a la cámara, w intensidad
     flow: vec4<f32>,                // hacia dónde se peina el pelo (viento + gravedad)
 };
 @group(1) @binding(0) var<uniform> U: Team;
@@ -91,7 +91,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     // Faroles del trineo: luz cálida que cae con la distancia.
     var spec = vec3<f32>(0.0);
     let warm = vec3<f32>(1.0, 0.52, 0.2);
-    for (var i = 0; i < 2; i++) {
+    for (var i = 0; i < 3; i++) {
         let to = U.lights[i].xyz - in.rel;
         let d2 = dot(to, to);
         let ld = to / sqrt(d2);

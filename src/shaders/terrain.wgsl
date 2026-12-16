@@ -45,9 +45,11 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     // Roca en lo empinado, pasto y tierra abajo, nieve según altitud.
     let rock_amt = smoothstep(0.26, 0.44, slope + (n_mid.r - 0.5) * 0.16);
     let rock = mix(vec3<f32>(0.085, 0.08, 0.078), vec3<f32>(0.15, 0.135, 0.12), n_mid.a);
-    let soil = mix(vec3<f32>(0.045, 0.055, 0.022), vec3<f32>(0.085, 0.07, 0.04), n_big.g);
+    // Donde no nieva el campo está más claro: pasto y tierra secos.
+    let bare = smoothstep(300.0, 900.0, G.cloud.z);
+    let soil = mix(vec3<f32>(0.045, 0.055, 0.022), vec3<f32>(0.085, 0.07, 0.04), n_big.g) * (1.0 + 0.7 * bare);
     var ground = mix(soil, rock, rock_amt);
-    var snow = clamp(0.78 + (h - 560.0) / 500.0 + (n_big.r - 0.5) * 0.5 + (n_mid.g - 0.5) * 0.45 * mid, 0.0, 1.0);
+    var snow = snow_amount(h, (n_big.r - 0.5) * 0.5 + (n_mid.g - 0.5) * 0.45 * mid);
     snow *= 1.0 - smoothstep(0.42, 0.66, slope);
     let snow_col = vec3<f32>(0.86, 0.88, 0.93);
     var albedo = mix(ground, snow_col, smoothstep(0.35, 0.65, snow));
@@ -60,12 +62,12 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let decid = (1.0 - smoothstep(750.0, 1250.0, h)) * 0.6 + (n_mid.b - 0.5) * 0.5;
     let larch = smoothstep(1300.0, 1750.0, h) * 0.4 + (n_mid.a - 0.5) * 0.3;
     var canopy = vec3<f32>(0.04, 0.076, 0.042);
-    canopy = mix(canopy, vec3<f32>(0.13, 0.075, 0.024), smoothstep(0.3, 0.7, decid + (n_fine.b - 0.5) * 0.5 * mid));
-    canopy = mix(canopy, vec3<f32>(0.16, 0.105, 0.025), clamp(larch * 1.6, 0.0, 1.0) * 0.6);
+    canopy = mix(canopy, vec3<f32>(0.13, 0.075, 0.024), smoothstep(0.3, 0.7, decid + (n_fine.b - 0.5) * 0.5 * mid) * (1.0 - 0.85 * G.cloud.w));
+    canopy = mix(canopy, vec3<f32>(0.16, 0.105, 0.025), clamp(larch * 1.6, 0.0, 1.0) * 0.6 * (1.0 - G.cloud.w));
     // Copas moteadas: sombra entre árboles y nieve posada en las ramas. El
     // detalle fino se apaga con la distancia y queda la variación gruesa.
     let mottle = mix(n_big.b, n_fine.a * 0.55 + n_mid.r * 0.45, mid);
-    let laden = 0.3 + 0.22 * smoothstep(900.0, 1700.0, h);
+    let laden = (0.3 + 0.22 * smoothstep(900.0, 1700.0, h)) * smoothstep(0.35, 0.65, snow_amount(h, (n_big.r - 0.5) * 0.5));
     canopy = mix(canopy * 0.6, mix(canopy, snow_col, laden * 1.5), smoothstep(0.32, 0.68, mottle));
     canopy = mix(canopy, mix(canopy, snow_col, laden), 1.0 - mid);
     let cover = smoothstep(0.12, 0.7, forest);

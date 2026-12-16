@@ -88,6 +88,17 @@ impl Engine {
         })
     }
 
+    /// Pone o quita la música; al volver sigue donde se quedó.
+    pub fn set_music(&mut self, on: bool) {
+        self.music = on;
+        if !on {
+            for v in &mut self.voices {
+                v.hold = v.hold.min(v.age);
+                v.release = v.release.min(0.7);
+            }
+        }
+    }
+
     fn start(&mut self, inst: Inst, midi: f32, dur: f32, vel: f32, pan: f32) {
         let info = inst.info();
         let (sample, s) = self.bank.pick(inst, midi);
