@@ -1,0 +1,84 @@
+# Trineo nocturno
+
+Un vuelo de Nochebuena en el trineo de Santa, en primera persona, sobre ciudades
+y montañas reales. Todo está programado: el motor gráfico, los renos, la música y
+las ciudades se generan en el momento, sin motores de juego ni recursos hechos con IA
+generativa.
+
+- Cielo con las estrellas y la luna en su posición real para la fecha y el lugar.
+- Relieve, calles y edificios del mundo entero, a partir de mapas abiertos.
+- Tráfico, semáforos, ventanas encendidas, luces navideñas y regalos que entran solos
+  por las chimeneas.
+- Piloto automático que reparte, vuela rasante, sube sobre las nubes, aterriza y viaja
+  al siguiente pueblo; o vuelo manual.
+- Seis villancicos tocados por un sintetizador propio.
+
+## Descargar
+
+Los ejecutables para Windows, macOS y Linux se compilan en la pestaña **Actions**
+(flujo *Ejecutables*) y, cuando hay una versión publicada, están en **Releases**.
+
+- **Windows**: descomprimir y abrir `trineo.exe`. SmartScreen puede avisar porque el
+  programa no está firmado.
+- **macOS**: tampoco está notarizado; la primera vez, en la carpeta:
+  `xattr -d com.apple.quarantine trineo && ./trineo`
+- **Linux**: `./trineo`. Necesita controladores Vulkan y ALSA.
+
+Hace falta una tarjeta gráfica con Vulkan, Metal o DirectX 12. Se desarrolló en una
+Quadro P1000 de 4 GB. La primera vez en cada zona se bajan los mapas; luego quedan
+guardados. Sin internet funciona con relieve inventado y sin poblaciones.
+
+## Teclas
+
+| Tecla | Acción |
+|---|---|
+| `P` | piloto automático sí / no |
+| `N` | siguiente rutina del piloto |
+| `M` | destinos: pueblos cercanos y ciudades del mundo (flechas y `Enter`) |
+| `A` `D` o `←` `→` | girar |
+| `W` `S` o `↑` `↓` | picar / subir |
+| `R` `F` | acelerar / frenar |
+| `Shift` | turbo |
+| `V` | cambiar de vista |
+| `H` | mostrar u ocultar el letrero |
+| botón derecho + ratón | mirar alrededor |
+| `Esc` | salir |
+
+Para aterrizar, baje despacio hasta la nieve; para despegar, acelere con `R` y tire con `S`.
+
+## Opciones
+
+`trineo --help` las lista todas. Algunas:
+
+```bash
+trineo --goto Praga
+trineo --utc 2026-12-24T23:00 --lat 19.43 --lon -99.13
+trineo --quality baja
+trineo --video vuelo.mp4 --seconds 60 --size 1920x1080   # necesita ffmpeg
+```
+
+Los videos salen sin letrero; al publicarlos, acredite el mapa
+(«© colaboradores de OpenStreetMap») o añada `--hud`, que lo muestra.
+
+## Compilar
+
+Con [Rust](https://rustup.rs) estable; en Linux, además, `libasound2-dev` y `pkg-config`.
+
+```bash
+cargo run --release
+```
+
+## Créditos y licencias
+
+El código se publica con licencia [Apache 2.0](LICENSE).
+
+- **Mapas**: © colaboradores de [OpenStreetMap](https://www.openstreetmap.org/copyright)
+  (ODbL), servidos por [OpenFreeMap](https://openfreemap.org) con el esquema
+  © [OpenMapTiles](https://openmaptiles.org).
+- **Relieve**: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) en AWS;
+  [fuentes y atribución](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+- **Estrellas**: Yale Bright Star Catalog, 5.ª edición.
+- **Luna**: CGI Moon Kit, NASA Scientific Visualization Studio.
+- **Muestras de instrumentos**: VSCO 2 Community Edition, Versilian Studios
+  ([detalle](assets/audio/CREDITOS.md)).
+- **Villancicos**: de dominio público, con arreglos propios.

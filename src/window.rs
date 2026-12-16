@@ -136,6 +136,7 @@ impl App {
         // La carga del mundo no cuenta para medir el rendimiento.
         let busy = st.renderer.terrain.loading() + st.renderer.town.loading() > 0;
         if (!busy && self.quality.tick(dt)) || self.frame == 0 {
+            log::debug!("calidad {} ({:.1} ms por cuadro)", LEVELS.len() - self.quality.level, self.quality.frame * 1000.0);
             let scale = LEVELS[self.quality.level].0;
             st.renderer.resize(&st.gpu.device, ((st.config.width as f32 * scale) as u32).max(16), ((st.config.height as f32 * scale) as u32).max(16));
         }
@@ -167,6 +168,7 @@ impl App {
                 self.game.delivered(&st.renderer),
                 st.renderer.terrain.loading()
             ));
+            log::debug!("{fps:.0} fps, calidad {}", LEVELS.len() - self.quality.level);
             self.fps_frames = 0;
             self.fps_since = now;
         }

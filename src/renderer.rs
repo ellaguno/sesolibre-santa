@@ -440,13 +440,13 @@ impl Renderer {
         let m_comp = shader(device, "cloud_comp", include_str!("shaders/cloud_comp.wgsl"), false);
         let m_bloom = shader(device, "bloom", include_str!("shaders/bloom.wgsl"), false);
 
-        use wgpu::CompareFunction::Always;
+        use wgpu::CompareFunction::GreaterEqual;
         let trans_pipeline = pipeline(device, fullscreen("lut_trans", &[], &m_trans, HDR_FORMAT));
         let skyview_pipeline = pipeline(device, fullscreen("lut_sky", &[&lut_layout], &m_skyview, HDR_FORMAT));
-        let sky_pipeline = pipeline(device, PipeSpec { depth: Some((false, Always)), ..fullscreen("sky", &[&scene_layout, &layouts.single], &m_sky, HDR_FORMAT) });
+        let sky_pipeline = pipeline(device, PipeSpec { depth: Some((false, GreaterEqual)), ..fullscreen("sky", &[&scene_layout, &layouts.single], &m_sky, HDR_FORMAT) });
         let star_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x3];
         let stars_pipeline = pipeline(device, PipeSpec {
-            depth: Some((false, Always)),
+            depth: Some((false, GreaterEqual)),
             blend: Some(ADDITIVE),
             buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 28, step_mode: wgpu::VertexStepMode::Instance, attributes: &star_attrs })],
             topology: wgpu::PrimitiveTopology::TriangleStrip,
@@ -650,15 +650,16 @@ impl Renderer {
         {
             let mut pass = color_pass(encoder, "escena", &t.hdr_view, CLEAR, Some(&t.depth_view));
             pass.set_bind_group(0, &self.scene_bind, &[]);
+            // De cerca a lejos, y el cielo solo donde nada lo tapa.
+            self.team.draw(&mut pass);
+            self.town.draw(&mut pass);
+            self.terrain.draw(&mut pass);
             pass.set_bind_group(1, &self.moon_bind, &[]);
             pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
             pass.set_pipeline(&self.stars_pipeline);
             pass.set_vertex_buffer(0, self.stars_buf.slice(..));
             pass.draw(0..4, 0..self.star_count);
-            self.terrain.draw(&mut pass);
-            self.town.draw(&mut pass);
-            self.team.draw(&mut pass);
             self.town.draw_effects(&mut pass);
         }
         {

@@ -2,6 +2,9 @@
 name = "trineo"
 version = "0.1.0"
 edition = "2024"
+description = "Vuelo nocturno en el trineo de Santa sobre el mundo real"
+license = "Apache-2.0"
+repository = "https://github.com/ellaguno/sesolibre-santa"
 
 [dependencies]
 anyhow = "1.0.105"

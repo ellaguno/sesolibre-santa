@@ -170,19 +170,32 @@ pub struct Model {
     pub indices: Vec<u32>,
     /// Los primeros `furred` índices son el cuerpo con pelo; el resto, astas y arnés.
     pub furred: u32,
+    /// Desde este índice hasta el final: cuerpo con malla gruesa.
+    pub coarse: u32,
     bind: [(Option<usize>, Vec3); BONES],
 }
 
 pub fn build() -> Model {
     let prims = body_prims();
-    let raw = sdf::mesh(&prims, Vec3::new(-0.42, -0.02, -1.5), Vec3::new(0.42, 1.82, 1.1), 0.015, Some(0.0));
+    let (mut verts, mut indices) = (Vec::new(), Vec::new());
+    skin_mesh(&prims, 0.015, &mut verts, &mut indices);
+    let furred = indices.len() as u32;
+    hard_parts(&mut verts, &mut indices);
+    // El pelo se dibuja muchas veces: en tiempo real basta una malla más gruesa.
+    let coarse = indices.len() as u32;
+    skin_mesh(&prims, 0.025, &mut verts, &mut indices);
+    Model { verts, furred, coarse, indices, bind: skeleton() }
+}
 
-    let mut verts = Vec::with_capacity(raw.pos.len() + 4000);
+/// Malla del cuerpo con pesos de piel, añadida a las listas.
+fn skin_mesh(prims: &[sdf::Prim], cell: f32, verts: &mut Vec<SkinVertex>, indices: &mut Vec<u32>) {
+    let raw = sdf::mesh(prims, Vec3::new(-0.42, -0.02, -1.5), Vec3::new(0.42, 1.82, 1.1), cell, Some(0.0));
+    let first = verts.len() as u32;
     for (&p, &n) in raw.pos.iter().zip(&raw.normal) {
         // Pesos de piel: cada primitiva "tira" hacia su hueso según lo cerca
         // que queda; las zonas fundidas entre dos primitivas se reparten solas.
         let mut w = [0f32; BONES];
-        for prim in &prims {
+        for prim in prims {
             w[prim.tag] += (-prim.distance(p).max(0.0) / 0.03).exp();
         }
         let mut order: Vec<usize> = (0..BONES).collect();
@@ -200,11 +213,7 @@ pub fn build() -> Model {
         weights[0] += left.max(0) as u8;
         verts.push(sdf::vertex(p, n, bones, weights, &coat(p, order[0])));
     }
-    let mut indices: Vec<u32> = raw.tris.iter().flatten().copied().collect();
-    let furred = indices.len() as u32;
-
-    hard_parts(&mut verts, &mut indices);
-    Model { verts, indices, furred, bind: skeleton() }
+    indices.extend(raw.tris.iter().flatten().map(|i| i + first));
 }
 
 /// Astas y arnés: tubos rígidos a un hueso, sin pelo.

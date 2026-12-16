@@ -1,0 +1,89 @@
+name: Ejecutables
+
+# A mano desde la pestaña Actions, o al subir una etiqueta v* (que además crea
+# un borrador de versión con los archivos adjuntos).
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nombre: linux-x86_64, os: ubuntu-22.04, targets: x86_64-unknown-linux-gnu }
+          - { nombre: windows-x86_64, os: windows-latest, targets: x86_64-pc-windows-msvc }
+          - { nombre: macos-universal, os: macos-latest, targets: "aarch64-apple-darwin x86_64-apple-darwin" }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias de Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config mesa-vulkan-drivers
+      - name: Compilar
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          for t in ${{ matrix.targets }}; do
+            rustup target add "$t"
+            cargo build --release --locked --target "$t"
+          done
+      - name: Empaquetar
+        run: |
+          d="trineo-nocturno-${{ matrix.nombre }}"
+          mkdir "$d"
+          case "$RUNNER_OS" in
+            Linux)   cp target/x86_64-unknown-linux-gnu/release/trineo "$d/"; strip "$d/trineo" ;;
+            Windows) cp target/x86_64-pc-windows-msvc/release/trineo.exe "$d/" ;;
+            macOS)   lipo -create -output "$d/trineo" target/*-apple-darwin/release/trineo
+                     codesign --force --sign - "$d/trineo" ;;
+          esac
+          cp README.md LICENSE "$d/"
+          cp assets/audio/CREDITOS.md "$d/CREDITOS-MUESTRAS.md"
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "$d.zip" "$d"; else tar czf "$d.tar.gz" "$d"; fi
+      # Las máquinas de GitHub no tienen tarjeta gráfica: esto usa un adaptador
+      # por software si lo hay. Informa, pero no impide publicar.
+      - name: Probar un cuadro
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          "trineo-nocturno-${{ matrix.nombre }}/trineo" --capture prueba --frames 2 --size 320x180 --cloud-steps 8 --fur 0.5 --hud
+          test -s prueba/cuadro_00001.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trineo-nocturno-${{ matrix.nombre }}
+          path: |
+            trineo-nocturno-*.tar.gz
+            trineo-nocturno-*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prueba-${{ matrix.nombre }}
+          path: prueba/cuadro_00001.png
+          if-no-files-found: ignore
+
+  version:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: compilar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: trineo-nocturno-*
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" trineo-nocturno-* --draft --title "Trineo nocturno $GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

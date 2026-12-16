@@ -69,6 +69,8 @@ pub struct Team {
     reindeer_ibuf: wgpu::Buffer,
     reindeer_indices: u32,
     reindeer_furred: u32,
+    reindeer_coarse: std::ops::Range<u32>,
+    fine_fur: bool,
     sleigh_vbuf: wgpu::Buffer,
     sleigh_ibuf: wgpu::Buffer,
     sleigh_indices: u32,
@@ -91,7 +93,7 @@ impl Team {
         log::info!(
             "modelos generados en {:.0} ms: reno {} triángulos, trineo {}",
             t0.elapsed().as_secs_f32() * 1000.0,
-            model.indices.len() / 3,
+            model.coarse / 3,
             sleigh_idx.len() / 3
         );
 
@@ -139,8 +141,10 @@ impl Team {
             bind,
             reindeer_vbuf: buf("reno", bytemuck::cast_slice(&model.verts), wgpu::BufferUsages::VERTEX),
             reindeer_ibuf: buf("reno", bytemuck::cast_slice(&model.indices), wgpu::BufferUsages::INDEX),
-            reindeer_indices: model.indices.len() as u32,
+            reindeer_indices: model.coarse,
             reindeer_furred: model.furred,
+            reindeer_coarse: model.coarse..model.indices.len() as u32,
+            fine_fur: false,
             sleigh_vbuf: buf("trineo", bytemuck::cast_slice(&sleigh_verts), wgpu::BufferUsages::VERTEX),
             sleigh_ibuf: buf("trineo", bytemuck::cast_slice(&sleigh_idx), wgpu::BufferUsages::INDEX),
             sleigh_indices: sleigh_idx.len() as u32,
@@ -157,6 +161,7 @@ impl Team {
     /// Avanza la animación y sube a la GPU huesos, luces y correas.
     /// `fur_quality` escala el número de capas de pelo (1 = tiempo real).
     pub fn update(&mut self, queue: &wgpu::Queue, cam: DVec3, s: &SleighPose, dt: f32, time: f32, fur_quality: f32) {
+        self.fine_fur = fur_quality >= 1.5;
         let mut u = TeamUniform::zeroed();
         let rel = |p: DVec3| (p - cam).as_vec3();
         let q = s.rotation();
@@ -265,7 +270,8 @@ impl Team {
         for i in 0..REINDEER as u32 {
             // Capa base completa (cuerpo, astas, arnés) y luego las capas de pelo.
             pass.draw_indexed(0..self.reindeer_indices, 0, i * 32..i * 32 + 1);
-            pass.draw_indexed(0..self.reindeer_furred, 0, i * 32 + 1..i * 32 + 1 + self.layers[i as usize]);
+            let fur = if self.fine_fur { 0..self.reindeer_furred } else { self.reindeer_coarse.clone() };
+            pass.draw_indexed(fur, 0, i * 32 + 1..i * 32 + 1 + self.layers[i as usize]);
         }
 
         pass.set_pipeline(&self.ribbon_pipeline);

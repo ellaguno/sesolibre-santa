@@ -85,7 +85,7 @@ impl Town {
             std::thread::spawn(move || loop {
                 let Ok(key) = job_rx.lock().unwrap().recv() else { break };
                 // Sin mapa (sin red ni caché) la tesela queda vacía.
-                let bytes = vector::fetch(key).map_err(|e| log::warn!("sin mapa para {key:?}: {e:#}")).unwrap_or_default();
+                let bytes = vector::fetch(key).map_err(|e| crate::offline_notice(&format!("mapa {key:?}: {e:#}"))).unwrap_or_default();
                 if done_tx.send(build::build(key, &proj, &bytes)).is_err() {
                     break;
                 }

@@ -123,9 +123,9 @@ impl Terrain {
             let (job_rx, done_tx) = (job_rx.clone(), done_tx.clone());
             std::thread::spawn(move || loop {
                 let Ok(key) = job_rx.lock().unwrap().recv() else { break };
-                let png = fetch::terrarium(key).map_err(|e| log::warn!("sin datos para {key:?}, uso relieve inventado: {e:#}")).ok();
+                let png = fetch::terrarium(key).map_err(|e| crate::offline_notice(&format!("relieve {key:?}: {e:#}"))).ok();
                 // Cobertura real del suelo (bosques, zonas urbanas) desde el mapa vectorial.
-                let map = (key.z >= build::MAP_MIN_ZOOM).then(|| crate::vector::fetch(key).map_err(|e| log::warn!("sin mapa para {key:?}: {e:#}")).ok()).flatten();
+                let map = (key.z >= build::MAP_MIN_ZOOM).then(|| crate::vector::fetch(key).map_err(|e| crate::offline_notice(&format!("mapa {key:?}: {e:#}"))).ok()).flatten();
                 if done_tx.send(build::build(key, &proj, png.as_deref(), map.as_deref())).is_err() {
                     break;
                 }

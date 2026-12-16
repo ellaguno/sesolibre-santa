@@ -286,6 +286,7 @@ impl Game {
             ));
             lines.push((hud::WHITE, format!("REGALOS ENTREGADOS: {}", self.delivered(renderer))));
             lines.push((hud::DIM, "P PILOTO  N RUTINA  M DESTINOS  V VISTA  H LETRERO".to_string()));
+            lines.push((hud::DIM, "MAPA: (C) COLABORADORES DE OPENSTREETMAP".to_string()));
             let width = lines.iter().map(|(_, t)| Hud::width(t, s)).fold(0.0, f32::max);
             let height = lines.len() as f32 * line + pad * 2.0 - 3.0 * s;
             let (x, y) = (pad * 2.0, h as f32 - height - pad * 2.0);

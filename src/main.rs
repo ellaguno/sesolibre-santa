@@ -94,6 +94,16 @@ pub async fn request_gpu(instance: &wgpu::Instance, surface: Option<&wgpu::Surfa
     Ok((adapter, Gpu { device, queue }))
 }
 
+/// Un solo aviso visible por sesión cuando fallan las descargas; el resto, a depuración.
+pub fn offline_notice(what: &str) {
+    static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log::debug!("sin datos: {what}");
+    } else {
+        log::warn!("no se pudieron bajar datos del mapa ({what}); donde falten se inventa el relieve y no hay poblaciones");
+    }
+}
+
 struct Args {
     capture_dir: Option<String>,
     frames: u32,
