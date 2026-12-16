@@ -23,6 +23,59 @@ pub struct Dash {
     pub mode: String,
     pub auto: bool,
     pub music: bool,
+    /// Santa en su asiento (solo hay figura para la vista de costado).
+    pub santa: bool,
+}
+
+/// Lo que se puede oprimir con el ratón en el tablero.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Button {
+    /// Letrero del lugar o brújula: lista de destinos.
+    Destinations,
+    /// Letrero de la derecha: siguiente rutina.
+    Routine,
+    Pilot,
+    Music,
+    /// Punto del velocímetro, en km/h.
+    Speed(f32),
+    View,
+    Help,
+    Screen,
+}
+
+/// Botón bajo un rayo dado en el espacio del trineo.
+pub fn pick(origin: Vec3, dir: Vec3) -> Option<Button> {
+    let (v, n) = axes();
+    let down = dir.dot(n);
+    if down >= -1e-4 {
+        return None;
+    }
+    let t = (CENTER + n * 0.008 - origin).dot(n) / down;
+    let d = origin + dir * t - CENTER;
+    let p = Vec2::new(d.x, d.dot(v));
+    let inside = |c: Vec2, half: Vec2| ((p - c).abs() - half).max_element() <= 0.0;
+    if let Some(k) = KEYS.iter().find(|k| inside(k.0, KEY_HALF + Vec2::splat(0.003))) {
+        return Some(k.2);
+    }
+    let lamp = |c: Vec2| inside(c - Vec2::new(0.042, 0.0), Vec2::new(0.062, 0.019));
+    if lamp(LAMPS[0]) {
+        return Some(Button::Pilot);
+    }
+    if lamp(LAMPS[1]) {
+        return Some(Button::Music);
+    }
+    if inside(SIGNS[0], SIGN_HALF) || (p - COMPASS.0).length() < COMPASS.1 {
+        return Some(Button::Destinations);
+    }
+    if inside(SIGNS[1], SIGN_HALF) {
+        return Some(Button::Routine);
+    }
+    let q = p - SPEED.0;
+    if q.length() < SPEED.1 && q.length() > SPEED.1 * 0.2 {
+        let f = (q.x.atan2(q.y).to_degrees() + 135.0) / 270.0;
+        return (-0.05..1.05).contains(&f).then(|| Button::Speed(f.clamp(0.0, 1.0) * SPEED_MAX));
+    }
+    None
 }
 
 #[repr(C)]
@@ -196,7 +249,7 @@ pub fn build() -> (Vec<SkinVertex>, Vec<u32>) {
 // ----------------------------------------------------------------- atlas
 
 const AW: usize = 2048;
-const AH: usize = 1536;
+const AH: usize = 2048;
 /// Celdas: x, y, ancho, alto.
 type Cell = [f32; 4];
 const CARD: Cell = [0.0, 0.0, 768.0, 768.0];
@@ -209,6 +262,15 @@ const NEEDLE: Cell = [924.0, 776.0, 64.0, 300.0];
 const BUG: Cell = [996.0, 776.0, 96.0, 96.0];
 const JEWEL: Cell = [1100.0, 776.0, 128.0, 128.0];
 const PLATE: Cell = [1236.0, 776.0, 640.0, 64.0];
+/// Botones de latón: centro, medio tamaño y rótulo.
+const KEY_HALF: Vec2 = Vec2::new(0.056, 0.0125);
+const KEYS: [(Vec2, &str, Button); 3] = [
+    (Vec2::new(-0.530, -0.149), "AYUDA", Button::Help),
+    (Vec2::new(-0.405, -0.149), "VISTA", Button::View),
+    (Vec2::new(-0.280, -0.149), "PANTALLA", Button::Screen),
+];
+const KEY_CELLS: [Cell; 3] = [[1236.0, 848.0, 288.0, 64.0], [1532.0, 848.0, 288.0, 64.0], [1236.0, 920.0, 288.0, 64.0]];
+const SANTA: Cell = [0.0, 1504.0, 358.0, 512.0];
 const PLAIN: Cell = [1900.0, 776.0, 32.0, 32.0];
 const MARK: Cell = [996.0, 880.0, 96.0, 96.0];
 const CHARS: &str = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:-+/>()'?";
@@ -477,6 +539,17 @@ fn bake() -> Vec<[f32; 4]> {
         (edge, [0.58 * k, 0.38 * k, 0.12 * k])
     });
     cv.text(PLATE, Vec2::ZERO, 24.0, 0.0, INK, "MAPA (C) OPENSTREETMAP");
+    for ((_, text, _), cell) in KEYS.iter().zip(KEY_CELLS) {
+        cv.paint(cell, |p| {
+            let edge = (p.x.abs() - 124.0).max(0.0).hypot((p.y.abs() - 12.0).max(0.0)) - 18.0;
+            let k = if edge > -4.0 { 0.75 + 0.55 * (p.y / 30.0) } else { 0.95 + 0.12 * grain(Vec2::new(p.x / 40.0, p.y)) };
+            (edge, [0.62 * k, 0.41 * k, 0.13 * k])
+        });
+        cv.text(cell, Vec2::ZERO, 30.0, 0.0, INK, text);
+    }
+    if let Err(e) = santa(&mut cv) {
+        log::warn!("sin figura de Santa: {e}");
+    }
     cv.paint(PLAIN, |_| (-1.0, white));
 
     // Alfabeto de tinta y alfabeto de foquitos (cada punto, una ampolleta).
@@ -493,6 +566,24 @@ fn bake() -> Vec<[f32; 4]> {
         }
     }
     cv.px
+}
+
+/// Copia al atlas la figura recortada de Santa sentado.
+fn santa(cv: &mut Canvas) -> anyhow::Result<()> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&include_bytes!("../../assets/santa_lado.png")[..])).read_info()?;
+    let mut data = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
+    let info = reader.next_frame(&mut data)?;
+    anyhow::ensure!(info.color_type == png::ColorType::Rgba && (info.width, info.height) == (SANTA[2] as u32, SANTA[3] as u32), "formato inesperado");
+    let lin = |b: u8| {
+        let v = b as f32 / 255.0;
+        if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    for (i, p) in data.chunks_exact(4).enumerate() {
+        let (x, y) = (i % info.width as usize, i / info.width as usize);
+        let a = p[3] as f32 / 255.0;
+        cv.px[(SANTA[1] as usize + y) * AW + SANTA[0] as usize + x] = [lin(p[0]) * a, lin(p[1]) * a, lin(p[2]) * a, a];
+    }
+    Ok(())
 }
 
 /// Icono del programa: la brújula con su bisel, RGBA de `size` píxeles de lado.
@@ -614,6 +705,26 @@ impl Decals {
         self.verts.extend([a, b, c, a, c, d]);
     }
 
+    /// Santa, de cara a la cámara de costado. El costado del trineo le tapa las piernas.
+    fn santa(&mut self) {
+        // Hacia la cámara lateral, en el espacio del trineo.
+        let n = Vec3::new(8.5, 0.0, -6.9).normalize();
+        let r = Vec3::Y.cross(n);
+        // Metros por píxel del recorte y posición de los ojos dentro de él.
+        let k = 1.41e-3 * 852.0 / SANTA[3];
+        let eye = Vec2::new(150.0, 84.0);
+        let seat = super::sleigh::EYE + Vec3::new(0.0, -0.04, 0.02);
+        let v = |x: f32, y: f32| PanelVertex {
+            pos: (seat + r * (x * SANTA[2] - eye.x) * k - Vec3::Y * (y * SANTA[3] - eye.y) * k).to_array(),
+            normal: n.to_array(),
+            uv: [(SANTA[0] + x * SANTA[2]) / AW as f32, (SANTA[1] + y * SANTA[3]) / AH as f32],
+            tint: [1.0; 4],
+            mat: [0.16, 0.0],
+        };
+        let (a, b, c, d) = (v(0., 1.), v(1., 1.), v(1., 0.), v(0., 0.));
+        self.verts.extend([a, b, c, a, c, d]);
+    }
+
     fn needle(&mut self, c: Vec2, len: f32, w: f32, angle: f32, wide: f32, color: [f32; 3]) {
         // La punta queda a 146 de los 150 píxeles de media celda.
         let half = Vec2::new(len * 32.0 / 146.0 * wide, len * 150.0 / 146.0);
@@ -668,6 +779,9 @@ impl Needles {
 
         let mut q = Decals { verts: Vec::with_capacity(MAX_VERTS) };
         let full = [1.0; 4];
+        if d.santa {
+            q.santa();
+        }
         q.quad(Vec2::ZERO, HALF - Vec2::splat(0.004), 0.001, 0.0, BOARD, full, 0.09, 0.5);
         let first = GEARS[0].2;
         for ((c, r, teeth, way), cell) in GEARS.into_iter().zip(GEAR_CELLS) {
@@ -717,10 +831,39 @@ impl Needles {
             let k = if on { 1.0 } else { 0.16 };
             q.quad(c, Vec2::splat(0.0115), 0.006, 0.0, JEWEL, [color[0] * k, color[1] * k, color[2] * k, 1.0], if on { 1.3 } else { 0.1 }, 0.8);
         }
+        for ((c, ..), cell) in KEYS.iter().zip(KEY_CELLS) {
+            q.quad(*c + Vec2::new(0.002, -0.003), KEY_HALF, 0.002, 0.0, cell, [0.0, 0.0, 0.0, 0.6], 0.0, 0.0);
+            q.quad(*c, KEY_HALF, 0.005, 0.0, cell, full, 0.24, 0.7);
+        }
         q.sign(SIGNS[0], &d.place, time);
         q.sign(SIGNS[1], &d.mode, time);
         q.quad(Vec2::new(0.400, -0.149), Vec2::new(0.120, 0.012), 0.002, 0.0, PLATE, full, 0.12, 0.6);
         q.verts.truncate(MAX_VERTS);
         q.verts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn botones_desde_el_asiento() {
+        let eye = super::super::sleigh::EYE;
+        let hit = |p: Vec2| pick(eye, (at(p, 0.008) - eye).normalize());
+        assert_eq!(hit(LAMPS[1]), Some(Button::Music));
+        assert_eq!(hit(LAMPS[0]), Some(Button::Pilot));
+        assert_eq!(hit(SIGNS[0]), Some(Button::Destinations));
+        assert_eq!(hit(COMPASS.0), Some(Button::Destinations));
+        assert_eq!(hit(SIGNS[1]), Some(Button::Routine));
+        for k in KEYS {
+            assert_eq!(hit(k.0), Some(k.2));
+        }
+        match hit(SPEED.0 + dir(sweep(300.0 / SPEED_MAX)) * SPEED.1 * 0.7) {
+            Some(Button::Speed(v)) => assert!((v - 300.0).abs() < 1.0, "{v}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(hit(Vec2::new(0.0, 0.5)), None);
+        assert_eq!(pick(eye, Vec3::Y), None);
     }
 }

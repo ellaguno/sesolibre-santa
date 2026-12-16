@@ -152,6 +152,9 @@ rutinas: reparto, vuelo rasante, sobre las nubes, aterrizaje y viaje.
   P piloto automático sí/no · N siguiente rutina · M destinos (flechas y Enter, o clic)
   Mouse: arrastrar con el botón izquierdo dirige · rueda cambia la velocidad ·
     botón derecho mira alrededor · C deja el mouse al mando sin apretar botones
+    Clic en el tablero: letrero o brújula = destinos, foquitos = piloto y música,
+    velocímetro = velocidad; botón central = vista
+  F11 (o maximizar) pantalla completa; Esc sale de ella
   A/D o ←/→ girar · W/S o ↑/↓ picar/subir · R/F acelerar/frenar · Shift turbo
     (tocar un mando quita el piloto; para aterrizar, bajar despacio hasta la nieve;
      para despegar, acelerar con R y tirar con S)

@@ -2,8 +2,8 @@
 
 Un vuelo de Nochebuena en el trineo de Santa, en primera persona, sobre ciudades
 y montañas reales. Todo está programado: el motor gráfico, los renos, la música y
-las ciudades se generan en el momento, sin motores de juego ni recursos hechos con IA
-generativa.
+las ciudades se generan en el momento, sin motores de juego. La única excepción es la
+figura de Santa de la vista lateral, una imagen hecha con IA generativa.
 
 - Cielo con las estrellas y la luna en su posición real para la fecha y el lugar.
 - Relieve, calles y edificios del mundo entero, a partir de mapas abiertos.
@@ -39,6 +39,12 @@ guardados. Sin internet funciona con relieve inventado y sin poblaciones.
 | `C` | el mouse dirige sin apretar botones, desde el centro de la ventana |
 | rueda | acelerar / frenar |
 | botón derecho | mirar alrededor |
+| botón central | cambiar de vista |
+
+Casi todo se maneja también con clics en el tablero del trineo: el letrero del lugar o
+la brújula abren los destinos, el letrero de la derecha pasa a la siguiente rutina, los
+foquitos prenden y apagan el piloto y la música, el velocímetro fija la velocidad, y
+hay botones de ayuda, vista y pantalla completa.
 
 | Tecla | Acción |
 |---|---|
@@ -52,6 +58,7 @@ guardados. Sin internet funciona con relieve inventado y sin poblaciones.
 | `Shift` | turbo |
 | `V` | cambiar de vista (el tablero solo se lee desde el asiento) |
 | `H` | ayuda y datos en pantalla |
+| `F11` | pantalla completa (también al maximizar la ventana) |
 | `Esc` | salir |
 
 Para aterrizar, baje despacio hasta la nieve; para despegar, acelere con `R` y tire con `S`.
@@ -92,4 +99,5 @@ El código se publica con licencia [Apache 2.0](LICENSE).
 - **Luna**: CGI Moon Kit, NASA Scientific Visualization Studio.
 - **Muestras de instrumentos**: VSCO 2 Community Edition, Versilian Studios
   ([detalle](assets/audio/CREDITOS.md)).
+- **Figura de Santa**: imagen aportada por el autor, generada con Gemini.
 - **Villancicos**: de dominio público, con arreglos propios.

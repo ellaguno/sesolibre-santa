@@ -6,7 +6,7 @@ use glam::DVec3;
 use crate::{
     climate,
     geo::Projection,
-    team::panel::Dash,
+    team::panel::{self, Button, Dash},
     autopilot::{Autopilot, Routine, World},
     camera::Camera,
     flight::{self, Controls, Flight, View},
@@ -141,6 +141,41 @@ impl Game {
             }
             None => false,
         }
+    }
+
+    /// Botón del tablero bajo el cursor (píxeles de una ventana de w×h).
+    pub fn button_at(&self, x: f32, y: f32, w: f32, h: f32) -> Option<Button> {
+        if self.view != View::Seat || self.menu.is_some() {
+            return None;
+        }
+        let cam = self.camera();
+        let ndc = glam::Vec3::new(x / w * 2.0 - 1.0, 1.0 - y / h * 2.0, 1.0);
+        let dir = cam.view_proj_relative(w / h).inverse().project_point3(ndc).normalize();
+        let back = self.flight.pose.rotation().inverse();
+        panel::pick(back * (cam.pos - self.flight.pose.pos).as_vec3(), back * dir)
+    }
+
+    /// Oprime un botón del tablero. La pantalla completa la atiende la ventana.
+    pub fn press(&mut self, b: Button) {
+        match b {
+            Button::Destinations => self.open_menu(),
+            Button::Routine => self.next_routine(),
+            Button::Pilot => self.auto = !self.auto,
+            Button::Music => self.music = !self.music,
+            Button::View => self.view = self.view.next(),
+            Button::Help => self.show_hud = !self.show_hud,
+            Button::Speed(kmh) if !self.flight.grounded => {
+                self.auto = false;
+                self.flight.cruise = (kmh / 3.6).clamp(10.0, 170.0);
+            }
+            Button::Speed(_) | Button::Screen => {}
+        }
+    }
+
+    /// Cierto si el punto cae fuera del menú abierto.
+    pub fn menu_outside(&self, x: f32, y: f32, w: f32, h: f32) -> bool {
+        let [fx, fy, fw, fh] = MenuGrid::new(w, h).frame;
+        x < fx || y < fy || x > fx + fw || y > fy + fh
     }
 
     /// Aviso breve en el tablero.
@@ -330,6 +365,7 @@ impl Game {
             mode,
             auto: self.auto,
             music: self.music,
+            santa: self.view == View::Side,
         }
     }
 
@@ -371,12 +407,13 @@ impl Game {
             ));
             lines.push((hud::WHITE, format!("REGALOS ENTREGADOS: {}", self.delivered(renderer))));
             lines.push((hud::DIM, "MOUSE: BOTON IZQ DIRIGIR  DER MIRAR  RUEDA VELOCIDAD".to_string()));
+            lines.push((hud::DIM, "EL TABLERO SE OPERA CON CLICS  BOTON CENTRAL: VISTA".to_string()));
             lines.push((hud::DIM, "C MOUSE SIEMPRE  FLECHAS O WASD VOLAR  R F VELOCIDAD".to_string()));
-            lines.push((hud::DIM, "P PILOTO  N RUTINA  M DESTINOS  B MUSICA  V VISTA  H AYUDA".to_string()));
+            lines.push((hud::DIM, "P PILOTO  N RUTINA  M DESTINOS  B MUSICA  V VISTA  H AYUDA  F11 PANTALLA".to_string()));
             lines.push((hud::DIM, "MAPA: (C) COLABORADORES DE OPENSTREETMAP".to_string()));
             let width = lines.iter().map(|(_, t)| Hud::width(t, s)).fold(0.0, f32::max);
             let height = lines.len() as f32 * line + pad * 2.0 - 3.0 * s;
-            let (x, y) = (pad * 2.0, h as f32 - height - pad * 2.0);
+            let (x, y) = (pad * 2.0, pad * 2.0);
             hud.rect(x - pad, y - pad, width + pad * 2.0, height, hud::PANEL);
             for (i, (color, text)) in lines.iter().enumerate() {
                 hud.text(x, y + i as f32 * line, s, *color, text);

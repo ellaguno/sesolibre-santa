@@ -9,13 +9,14 @@ use winit::{
     event::{ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
-    window::{Window, WindowId},
+    window::{CursorIcon, Fullscreen, Window, WindowId},
 };
 
 use crate::{
     flight::Controls,
     game::Game,
     renderer::{FrameParams, Renderer},
+    team::panel::Button,
     Gpu, Settings, Start,
 };
 
@@ -87,6 +88,10 @@ struct App {
     mouse_fly: bool,
     /// Segundos de acelerador pendientes por la rueda.
     wheel: f32,
+    /// Última vez que se movió el ratón, para esconder el cursor.
+    moved: Instant,
+    pointer: (CursorIcon, bool),
+    maximized: bool,
     start_time: Instant,
     last_frame: Instant,
     fps_frames: u32,
@@ -138,11 +143,38 @@ impl App {
         (shape(self.cursor.0 - from.0), shape(from.1 - self.cursor.1))
     }
 
+    fn toggle_fullscreen(&mut self) {
+        let Some(st) = &self.state else { return };
+        if st.window.fullscreen().is_some() {
+            st.window.set_fullscreen(None);
+            // Si venía de maximizar, vuelve a una ventana normal.
+            st.window.set_maximized(false);
+        } else {
+            st.window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+    }
+
+    /// Mano sobre lo que se puede oprimir; en pantalla completa el cursor
+    /// quieto desaparece.
+    fn update_pointer(&mut self) {
+        let Some(st) = &self.state else { return };
+        let (w, h) = (st.config.width as f32, st.config.height as f32);
+        let hand = self.drag.is_none() && self.game.button_at(self.cursor.0, self.cursor.1, w, h).is_some();
+        let idle = st.window.fullscreen().is_some() && self.game.menu.is_none() && self.moved.elapsed().as_secs_f32() > 3.0;
+        let want = (if hand { CursorIcon::Pointer } else { CursorIcon::Default }, !idle);
+        if want != self.pointer {
+            st.window.set_cursor(want.0);
+            st.window.set_cursor_visible(want.1);
+            self.pointer = want;
+        }
+    }
+
     fn redraw(&mut self) {
         use KeyCode::*;
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
+        self.update_pointer();
         let (mx, my) = self.stick();
         let notch = if self.wheel.abs() > 1e-4 { self.wheel.signum() * (self.wheel.abs() / dt.max(1e-3)).min(1.0) } else { 0.0 };
         self.wheel -= notch * dt;
@@ -261,8 +293,17 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
+                if let Some(st) = self.state.as_ref() {
+                    // Maximizar la ventana es pedir la pantalla completa.
+                    let max = st.window.is_maximized();
+                    if max && !self.maximized && st.window.fullscreen().is_none() {
+                        st.window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                    }
+                    self.maximized = max;
+                }
                 if let Some(st) = self.state.as_mut() {
                     if size.width > 0 && size.height > 0 {
+                        log::debug!("ventana {}x{}, completa: {}, maximizada: {}", size.width, size.height, st.window.fullscreen().is_some(), st.window.is_maximized());
                         st.config.width = size.width;
                         st.config.height = size.height;
                         st.surface.configure(&st.gpu.device, &st.config);
@@ -274,6 +315,13 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if event.state == ElementState::Pressed {
+                        let full = self.state.as_ref().is_some_and(|s| s.window.fullscreen().is_some());
+                        let alt = self.keys.contains(&KeyCode::AltLeft) || self.keys.contains(&KeyCode::AltRight);
+                        let enter = code == KeyCode::Enter && alt;
+                        if !event.repeat && (code == KeyCode::F11 || enter || (code == KeyCode::Escape && full && self.game.menu.is_none())) {
+                            self.toggle_fullscreen();
+                            return;
+                        }
                         let g = &mut self.game;
                         match (code, g.menu.is_some()) {
                             (KeyCode::Escape | KeyCode::KeyM | KeyCode::Tab, true) => g.menu = None,
@@ -310,6 +358,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(false) => {
                 self.keys.clear();
+                self.wheel = 0.0;
                 self.game.looking = false;
                 self.drag = None;
                 self.mouse_fly = false;
@@ -325,12 +374,25 @@ impl ApplicationHandler for App {
                         if self.game.menu_point(self.cursor.0, self.cursor.1, w, h) {
                             self.mouse_fly = false;
                             self.game.menu_accept();
+                        } else if self.game.menu_outside(self.cursor.0, self.cursor.1, w, h) {
+                            self.game.menu = None;
                         }
                     }
-                    (ElementState::Pressed, _) => self.drag = Some(self.cursor),
+                    (ElementState::Pressed, Some((w, h))) => match self.game.button_at(self.cursor.0, self.cursor.1, w, h) {
+                        Some(Button::Screen) => self.toggle_fullscreen(),
+                        Some(Button::Music) if self.sound.is_none() => self.game.tell("SIN SONIDO"),
+                        Some(b) => {
+                            if matches!(b, Button::Pilot | Button::Routine) {
+                                self.mouse_fly = false;
+                            }
+                            self.game.press(b);
+                        }
+                        None => self.drag = Some(self.cursor),
+                    },
                     _ => self.drag = None,
                 }
             }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Middle, .. } => self.game.view = self.game.view.next(),
             WindowEvent::MouseWheel { delta, .. } => {
                 let notches = match delta {
                     winit::event::MouseScrollDelta::LineDelta(_, y) => y,
@@ -347,6 +409,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x as f32, position.y as f32);
+                self.moved = Instant::now();
                 if let Some(st) = &self.state {
                     self.game.menu_point(self.cursor.0, self.cursor.1, st.config.width as f32, st.config.height as f32);
                 }
@@ -396,6 +459,9 @@ pub fn run(settings: Settings, start: Start, cloud_steps: u32) -> Result<()> {
         drag: None,
         mouse_fly: false,
         wheel: 0.0,
+        moved: now,
+        pointer: (CursorIcon::Default, true),
+        maximized: false,
         start_time: now,
         last_frame: now,
         fps_frames: 0,
