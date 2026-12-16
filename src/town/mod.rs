@@ -5,6 +5,7 @@
 //! aportan puntos de luz (farolas, ventanas, guirnaldas).
 
 mod build;
+mod life;
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -17,9 +18,10 @@ use wgpu::util::DeviceExt;
 use crate::{
     geo::{Projection, TileKey, EARTH_RADIUS},
     renderer::{fullscreen, l_uniform, layout, pipeline, shader, PipeSpec, ADDITIVE, HDR_FORMAT},
+    team::SleighPose,
     vector,
 };
-use build::{Light, Puff, TownData, TownVertex};
+use build::{Light, Puff, RoadPath, TownData, TownVertex};
 
 const FAR_ZOOM: u8 = 13;
 /// Hasta aquí se ven las luces de las poblaciones.
@@ -40,6 +42,10 @@ struct Tile {
     lights: Option<(wgpu::Buffer, u32)>,
     smoke: Option<(wgpu::Buffer, u32)>,
     buildings: u32,
+    roads: Vec<RoadPath>,
+    cars: Vec<life::Car>,
+    ends: HashMap<(i32, i32), Vec<(u32, bool)>>,
+    chimneys: Vec<Vec3>,
     last_used: u64,
 }
 
@@ -61,6 +67,9 @@ pub struct Town {
     light_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
     draw: Vec<TileKey>,
+    /// Teselas completas cercanas, se vean o no: ahí sigue la vida.
+    active: Vec<TileKey>,
+    pub life: life::Life,
     pub visible: bool,
 }
 
@@ -123,7 +132,10 @@ impl Town {
             ..fullscreen("smoke", &layouts, &m_smoke, HDR_FORMAT)
         });
 
+        let life = life::Life::new(device, scene_layout, &tile_layout);
         Self {
+            life,
+            active: Vec::new(),
             proj,
             tiles: HashMap::new(),
             jobs,
@@ -194,6 +206,10 @@ impl Town {
             lights: (!d.lights.is_empty()).then(|| (buf("luces", bytemuck::cast_slice(&d.lights), wgpu::BufferUsages::VERTEX), d.lights.len() as u32)),
             smoke: (!d.smoke.is_empty()).then(|| (buf("humo", bytemuck::cast_slice(&d.smoke), wgpu::BufferUsages::VERTEX), d.smoke.len() as u32)),
             buildings: d.buildings,
+            cars: life::spawn_cars(&d.roads, d.key.x.wrapping_mul(31) ^ d.key.y),
+            ends: life::ends(&d.roads),
+            roads: d.roads,
+            chimneys: d.chimneys,
             last_used: self.frame,
         };
         if matches!(self.tiles.insert(d.key, Slot::Ready(Box::new(tile))), Some(Slot::Loading)) {
@@ -210,6 +226,7 @@ impl Town {
         }
 
         self.draw.clear();
+        self.active.clear();
         let (_, _, size) = self.proj.tile_bounds(TileKey { z: FAR_ZOOM, x: 0, y: 0 });
         let reach = (FAR_RADIUS / size).ceil() as i64;
         let center = self.proj.tile_at(FAR_ZOOM, cam.x, cam.z);
@@ -237,6 +254,7 @@ impl Town {
                     let ready: Vec<bool> = children.iter().map(|c| self.touch(*c)).collect();
                     if ready.iter().all(|r| *r) {
                         self.draw.extend(children);
+                        self.active.extend(children);
                         continue;
                     }
                 }
@@ -273,6 +291,11 @@ impl Town {
         }
     }
 
+    /// Mueve coches y regalos. `sleigh` es `None` si no hay trineo a la vista.
+    pub fn animate(&mut self, queue: &wgpu::Queue, cam: DVec3, sleigh: Option<&SleighPose>, dt: f32, time: f32) {
+        self.life.update(&mut self.tiles, &self.active, queue, cam, sleigh, dt, time);
+    }
+
     fn ready_tiles(&self) -> impl Iterator<Item = &Tile> {
         self.draw.iter().filter_map(|k| match self.tiles.get(k) {
             Some(Slot::Ready(t)) => Some(&**t),
@@ -293,6 +316,7 @@ impl Town {
             pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..*count, 0, 0..1);
         }
+        self.life.draw_props(pass);
     }
 
     /// Humo y puntos de luz: al final, mezclados sobre lo opaco.
@@ -314,6 +338,7 @@ impl Town {
             pass.set_vertex_buffer(0, buf.slice(..));
             pass.draw(0..4, 0..*count);
         }
+        self.life.draw_effects(pass, &self.light_pipeline);
     }
 
     /// (teselas dibujadas, edificios con geometría, luces) del último cuadro.

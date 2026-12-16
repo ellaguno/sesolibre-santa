@@ -554,6 +554,7 @@ impl Renderer {
     /// Avanza la animación del tiro. `fur_quality` escala las capas de pelo.
     pub fn animate(&mut self, queue: &wgpu::Queue, camera: &Camera, sleigh: &SleighPose, dt: f32, time: f32, fur_quality: f32) {
         self.team.update(queue, camera.pos, sleigh, dt, time, fur_quality);
+        self.town.animate(queue, camera.pos, self.team.visible.then_some(sleigh), dt, time);
     }
 
     /// Avanza la carga del terreno para la posición actual de la cámara.

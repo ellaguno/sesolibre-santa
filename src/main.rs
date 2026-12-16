@@ -45,6 +45,8 @@ pub struct Start {
     pub show_team: bool,
     /// Con --agl: ojos y objetivo dados como altura sobre el terreno.
     pub above_ground: Option<(DVec3, DVec3)>,
+    /// Altura sobre el terreno del vuelo de prueba (m).
+    pub altitude: f64,
 }
 
 pub struct Gpu {
@@ -81,6 +83,7 @@ struct Args {
     view: flight::View,
     show_team: bool,
     agl: bool,
+    alt: f64,
     fur: f32,
     pos: Option<DVec3>,
     look: Option<DVec3>,
@@ -114,6 +117,7 @@ Trineo y cámara:
   --view VISTA                asiento (por omisión), detras, lado o frente
   --fov GRADOS                campo de visión vertical (60)
   --no-team                   oculta renos y trineo
+  --alt METROS                altura sobre el terreno del vuelo sin --pos (380)
   --agl                       la Y de --pos y --look es altura sobre el terreno (solo --capture)
 
 Video:
@@ -134,6 +138,7 @@ fn parse_args() -> Result<Args> {
         view: flight::View::Seat,
         show_team: true,
         agl: false,
+        alt: 380.0,
         fur: 0.0,
         pos: None,
         look: None,
@@ -177,6 +182,7 @@ fn parse_args() -> Result<Args> {
             "--view" => a.view = flight::View::parse(&val()?).context("--view espera asiento, detras, lado o frente")?,
             "--no-team" => a.show_team = false,
             "--agl" => a.agl = true,
+            "--alt" => a.alt = val()?.parse()?,
             "--fur" => a.fur = val()?.parse()?,
             "-h" | "--help" => {
                 println!("{HELP}");
@@ -199,7 +205,7 @@ fn main() -> Result<()> {
     // Con --pos los ojos del pasajero quedan justo ahí, mirando hacia --look.
     let eyes = args.pos.map(|eye| (eye, args.look.unwrap_or(eye + DVec3::new(0.0, 0.0, -1.0))));
     let sleigh = eyes.map(|(eye, look)| flight::sleigh_at(eye, look));
-    let start = Start { sleigh, view: args.view, fov: args.fov.to_radians(), show_team: args.show_team, above_ground: eyes.filter(|_| args.agl) };
+    let start = Start { sleigh, view: args.view, fov: args.fov.to_radians(), show_team: args.show_team, above_ground: eyes.filter(|_| args.agl), altitude: args.alt };
     match args.capture_dir {
         Some(dir) => capture::run(&capture::Job {
             dir: &dir,

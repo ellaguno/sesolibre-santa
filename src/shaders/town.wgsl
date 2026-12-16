@@ -5,6 +5,8 @@ const WALL: u32 = 0u;
 const ROOF: u32 = 1u;
 const ROAD: u32 = 2u;
 const FOLIAGE: u32 = 4u;
+const SIGN: u32 = 5u;
+const SOLID: u32 = 3u;
 const WARM: vec3<f32> = vec3<f32>(1.0, 0.62, 0.30);
 const SNOW: vec3<f32> = vec3<f32>(0.86, 0.88, 0.93);
 
@@ -158,6 +160,29 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         }
         // Brillo del asfalto húmedo hacia la luz.
         spec = extra * lane * 0.05 * pow(max(dot(reflect(v, n), normalize(vec3<f32>(v.x, 0.6, v.z))), 0.0), 6.0);
+    } else if (kind == SIGN) {
+        let p = in.uv;
+        let which = in.seed.x;
+        if (which == 4u) {
+            // Paso de cebra: franjas gastadas, medio tapadas de nieve.
+            if (fract(p.x / 1.0 + 0.25) > 0.5 || grain.r > 0.72) { discard; }
+            albedo = vec3<f32>(0.5);
+        } else if (which == 0u) {
+            // Alto: octágono rojo con filo blanco.
+            let o = max(max(abs(p.x), abs(p.y)), (abs(p.x) + abs(p.y)) * 0.7071);
+            if (o > 0.96) { discard; }
+            albedo = mix(vec3<f32>(0.55, 0.02, 0.02), vec3<f32>(0.8), step(0.84, o));
+            if (abs(p.y) < 0.2 && abs(p.x) < 0.62 && fract(p.x * 3.2 + 0.5) > 0.22) { albedo = vec3<f32>(0.8); }
+        } else {
+            // Ceda el paso: triángulo invertido blanco con borde rojo.
+            let t = max(p.y, max(-p.y * 0.5 + p.x * 0.866, -p.y * 0.5 - p.x * 0.866));
+            if (t > 0.5) { discard; }
+            albedo = mix(vec3<f32>(0.8), vec3<f32>(0.55, 0.02, 0.02), step(0.3, t));
+        }
+        extra = WARM * 0.5;
+    } else if (kind == SOLID) {
+        // Nieve posada sobre los coches estacionados.
+        if (in.seed.x == 1u) { albedo = mix(albedo, SNOW, smoothstep(0.5, 0.9, n.y) * 0.85); spec = sample_sky(reflect(v, n)) * 0.04; }
     } else if (kind == FOLIAGE) {
         let cover = smoothstep(0.1, 0.55, n.y + (grain.g - 0.5) * 0.5) * 0.6;
         albedo = mix(albedo * (0.7 + 0.6 * grain.r), SNOW, cover);

@@ -81,7 +81,7 @@ pub fn run(job: &Job) -> Result<()> {
             if i == 0 {
                 // Primero cargar el terreno de la zona para conocer su altura.
                 renderer.settle(&gpu.device, &gpu.queue, &flight::camera(&sleigh, job.start.view, (0.0, 0.0), job.start.fov));
-                sleigh.pos.y = renderer.terrain.height_at(sleigh.pos.x, sleigh.pos.z).unwrap_or(600.0) as f64 + 380.0;
+                sleigh.pos.y = renderer.terrain.height_at(sleigh.pos.x, sleigh.pos.z).unwrap_or(600.0) as f64 + job.start.altitude;
             }
             let (from, yaw) = (sleigh.pos, sleigh.yaw);
             let terrain = &renderer.terrain;
@@ -91,7 +91,7 @@ pub fn run(job: &Job) -> Result<()> {
             };
             // Mantener unos 380 m sobre el terreno que viene por delante.
             let ahead = [0.0, 500.0, 1200.0].into_iter().filter_map(ground).fold(0.0f32, f32::max);
-            let want = ahead as f64 + 380.0;
+            let want = ahead as f64 + job.start.altitude;
             let controls = Controls {
                 turn: 0.55 * (time * 0.33).sin(),
                 climb: (((want - sleigh.pos.y) / 220.0) as f32 - sleigh.pitch * 2.5).clamp(-1.0, 1.0),
@@ -155,7 +155,7 @@ pub fn run(job: &Job) -> Result<()> {
     }
     let (tiles, trees) = renderer.terrain.stats();
     let (towns, buildings, lights) = renderer.town.stats();
-    log::info!("último cuadro: {tiles} teselas, {trees} árboles; poblaciones: {towns} teselas, {buildings} edificios, {lights} luces");
+    log::info!("último cuadro: {tiles} teselas, {trees} árboles; poblaciones: {towns} teselas, {buildings} edificios, {lights} luces, {} coches, {} regalos entregados", renderer.town.life.cars, renderer.town.life.delivered);
     if job.bench {
         println!(
             "{:.2} ms por cuadro ({width}x{height}, {} pasos de nube, incluye lectura a CPU)",

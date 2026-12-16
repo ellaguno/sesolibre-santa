@@ -13,7 +13,7 @@ fn vs(@builtin(vertex_index) vi: u32, @location(0) pos: vec3<f32>, @location(1) 
     var rel = T.offset.xyz + pos;
     let d0 = length(rel);
     // De lejos el terreno es más tosco: se alzan un poco para no quedar enterradas.
-    rel.y += min(d0 * 0.0035, 45.0);
+    rel.y += min(d0 * 0.0035, 45.0) * step(T.params.y, 13.5);
     // Un paso hacia la cámara, para que no las tape su propio poste o muro.
     rel -= rel / d0 * min(0.5, d0 * 0.3);
     let d = length(rel);
@@ -33,6 +33,16 @@ fn vs(@builtin(vertex_index) vi: u32, @location(0) pos: vec3<f32>, @location(1) 
         base = 16.0;
         let blink = step(0.8, phase) * step(0.0, sin(G.cam_pos.w * 2.2 + phase * 90.0));
         power *= (0.7 + 0.3 * sin(G.cam_pos.w * (1.5 + phase * 3.0) + phase * 40.0)) * (1.0 - 0.8 * blink);
+    } else if (kind == 3u) {
+        // Semáforo: misma fórmula de ciclo que usan los coches.
+        let t = fract(G.cam_pos.w / 40.0 + f32(misc.z) / 256.0);
+        var state = 2u;
+        if (t < 0.5) { state = 1u; }
+        if (t < 0.42) { state = 0u; }
+        base = 22.0;
+        power *= select(0.015, 1.0, misc.w == 2u - state);
+    } else if (kind == 4u) {
+        base = 20.0;
     } else {
         power *= 0.96 + 0.04 * sin(G.cam_pos.w * 50.0 + phase * 20.0);
     }

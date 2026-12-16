@@ -96,7 +96,7 @@ impl App {
         if let (false, Some(h)) = (self.placed, ground) {
             self.placed = true;
             if self.start.sleigh.is_none() {
-                self.sleigh.pos.y = h as f64 + 380.0;
+                self.sleigh.pos.y = h as f64 + self.start.altitude;
             }
         }
         flight::update(&mut self.sleigh, &controls, dt, ground);
@@ -116,9 +116,10 @@ impl App {
             let fps = self.fps_frames as f32 / span;
             let (tiles, trees) = st.renderer.terrain.stats();
             st.window.set_title(&format!(
-                "Trineo nocturno — {fps:.0} fps ({:.1} ms) · {:.0} km/h · {tiles} teselas · {trees} árboles · cargando {}",
+                "Trineo nocturno — {fps:.0} fps ({:.1} ms) · {:.0} km/h · {} regalos · {tiles} teselas · {trees} árboles · cargando {}",
                 1000.0 / fps,
                 self.sleigh.speed * 3.6,
+                st.renderer.town.life.delivered,
                 st.renderer.terrain.loading()
             ));
             self.fps_frames = 0;

@@ -18,10 +18,15 @@ pub const ROOF: u8 = 1;
 pub const ROAD: u8 = 2;
 pub const SOLID: u8 = 3;
 pub const FOLIAGE: u8 = 4;
+pub const SIGN: u8 = 5;
 
 pub const LAMP: u8 = 0;
 pub const WINDOW: u8 = 1;
 pub const BULB: u8 = 2;
+/// Lámpara de semáforo: enciende según el ciclo de su cruce.
+pub const SIGNAL: u8 = 3;
+/// Luz simple sin parpadeo (faros, chispas).
+pub const PLAIN: u8 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -54,6 +59,33 @@ pub struct Puff {
     pub misc: [u8; 4],
 }
 
+/// Eje de una calle transitable, para los coches.
+pub struct RoadPath {
+    /// Puntos del eje relativos al centro de la tesela, ya sobre el firme.
+    pub pts: Vec<Vec3>,
+    /// Distancia acumulada hasta cada punto.
+    pub cum: Vec<f32>,
+    pub half: f32,
+    /// Velocidad de crucero (m/s) y coches por kilómetro.
+    pub speed: f32,
+    pub density: f32,
+    /// Semáforos: (distancia a lo largo, fase del ciclo).
+    pub signals: Vec<(f32, u8)>,
+}
+
+/// Estado de un semáforo: 0 verde, 1 ámbar, 2 rojo. El shader de luces usa
+/// la misma fórmula.
+pub fn signal_state(time: f32, phase: u8) -> u8 {
+    let t = (time / 40.0 + phase as f32 / 256.0).fract();
+    if t < 0.42 {
+        0
+    } else if t < 0.5 {
+        1
+    } else {
+        2
+    }
+}
+
 pub struct TownData {
     pub key: TileKey,
     pub origin: DVec3,
@@ -65,9 +97,12 @@ pub struct TownData {
     pub lights: Vec<Light>,
     pub smoke: Vec<Puff>,
     pub buildings: u32,
+    pub roads: Vec<RoadPath>,
+    /// Bocas de chimenea (relativas al centro de la tesela).
+    pub chimneys: Vec<Vec3>,
 }
 
-fn mix(mut h: u32) -> u32 {
+pub(super) fn mix(mut h: u32) -> u32 {
     h ^= h >> 16;
     h = h.wrapping_mul(0x7feb_352d);
     h ^= h >> 15;
@@ -76,15 +111,15 @@ fn mix(mut h: u32) -> u32 {
 }
 
 /// Generador pequeño y determinista: el mismo edificio sale siempre igual.
-struct Rng(u32);
+pub(super) struct Rng(pub u32);
 
 impl Rng {
-    fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> f32 {
         self.0 = mix(self.0.wrapping_add(0x9e37_79b9));
         (self.0 >> 8) as f32 / (1 << 24) as f32
     }
 
-    fn range(&mut self, a: f32, b: f32) -> f32 {
+    pub fn range(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.next()
     }
 }
@@ -220,6 +255,7 @@ struct Ctx<'a> {
     mesh: Mesh,
     lights: Vec<Light>,
     smoke: Vec<Puff>,
+    chimneys: Vec<Vec3>,
     full: bool,
     min_h: f32,
     max_h: f32,
@@ -384,6 +420,7 @@ fn building(c: &mut Ctx, ring: &[Vec2], height: f32, seed: u32) {
         let p = ridge.lerp(centroid, 0.3) + Vec2::new(rng.range(-0.8, 0.8), rng.range(-0.8, 0.8));
         let base = Vec3::new(p.x, peak - 1.2, p.y);
         c.mesh.boxy(base, Vec2::X, Vec2::splat(0.28), 2.1, rgb(Vec3::new(0.2, 0.12, 0.09), SOLID), tag);
+        c.chimneys.push(base + Vec3::Y * 2.1);
         if !dark && rng.next() < 0.55 {
             for k in 0..6 {
                 c.smoke.push(Puff { pos: (base + Vec3::Y * 2.2).to_array(), misc: [q8(k as f32 / 6.0 + rng.next() * 0.1), q8(rng.range(0.5, 1.0)), q8(rng.next()), 0] });
@@ -392,31 +429,52 @@ fn building(c: &mut Ctx, ring: &[Vec2], height: f32, seed: u32) {
     }
 }
 
+#[derive(Clone, Copy)]
 struct RoadClass {
     half: f32,
     lift: f32,
     lamp: Option<(f32, f32)>,
     center_line: bool,
     path: bool,
+    /// Velocidad (m/s) y coches por kilómetro; 0 = sin tráfico.
+    speed: f32,
+    density: f32,
 }
 
 fn road_class(class: &str) -> Option<RoadClass> {
-    let r = |half, lift, lamp, center_line| RoadClass { half, lift, lamp, center_line, path: false };
+    let r = |half, lift, lamp, center_line, speed, density| RoadClass { half, lift, lamp, center_line, path: false, speed, density };
     Some(match class {
-        "motorway" => r(6.5, 0.44, Some((45.0, 10.0)), true),
-        "trunk" => r(5.5, 0.42, Some((42.0, 9.5)), true),
-        "primary" => r(4.6, 0.40, Some((38.0, 9.0)), true),
-        "secondary" => r(4.0, 0.38, Some((36.0, 8.5)), true),
-        "tertiary" => r(3.5, 0.36, Some((36.0, 8.0)), true),
-        "minor" => r(2.9, 0.34, Some((34.0, 7.0)), false),
-        "service" => r(1.9, 0.32, None, false),
-        "track" => r(1.4, 0.30, None, false),
-        "path" => RoadClass { half: 0.9, lift: 0.28, lamp: Some((26.0, 3.8)), center_line: false, path: true },
+        "motorway" => r(6.5, 0.44, Some((45.0, 10.0)), true, 27.0, 9.0),
+        "trunk" => r(5.5, 0.42, Some((42.0, 9.5)), true, 22.0, 8.0),
+        "primary" => r(4.6, 0.40, Some((38.0, 9.0)), true, 13.0, 8.0),
+        "secondary" => r(4.0, 0.38, Some((36.0, 8.5)), true, 12.0, 6.0),
+        "tertiary" => r(3.5, 0.36, Some((36.0, 8.0)), true, 11.0, 4.0),
+        "minor" => r(2.9, 0.34, Some((34.0, 7.0)), false, 8.0, 1.6),
+        "service" => r(1.9, 0.32, None, false, 0.0, 0.0),
+        "track" => r(1.4, 0.30, None, false, 0.0, 0.0),
+        "path" => RoadClass { half: 0.9, lift: 0.28, lamp: Some((26.0, 3.8)), center_line: false, path: true, speed: 0.0, density: 0.0 },
         _ => return None,
     })
 }
 
-fn road(c: &mut Ctx, line: &[Vec2], class: &RoadClass, urban: &dyn Fn(Vec2) -> bool, seed: u32) {
+const CAR_PAINT: [Vec3; 8] = [
+    Vec3::new(0.02, 0.02, 0.025),
+    Vec3::new(0.35, 0.36, 0.38),
+    Vec3::new(0.6, 0.6, 0.62),
+    Vec3::new(0.25, 0.02, 0.02),
+    Vec3::new(0.03, 0.06, 0.18),
+    Vec3::new(0.12, 0.13, 0.14),
+    Vec3::new(0.45, 0.42, 0.36),
+    Vec3::new(0.05, 0.12, 0.08),
+];
+
+pub(super) fn car_paint(i: usize) -> Vec3 {
+    CAR_PAINT[i % CAR_PAINT.len()]
+}
+
+/// Cinta de calle con sus farolas y coches estacionados. Devuelve el eje ya
+/// sobre el firme, para el tráfico.
+fn road(c: &mut Ctx, line: &[Vec2], class: &RoadClass, urban: &dyn Fn(Vec2) -> bool, seed: u32) -> Vec<Vec3> {
     let mut rng = Rng(seed);
     // Puntos cada pocos metros para que la cinta siga el relieve.
     let mut pts = vec![line[0]];
@@ -436,6 +494,10 @@ fn road(c: &mut Ctx, line: &[Vec2], class: &RoadClass, urban: &dyn Fn(Vec2) -> b
     let mut side = if rng.next() < 0.5 { 1.0 } else { -1.0 };
     // Los postes se añaden al final para no intercalarse en la cinta.
     let mut poles: Vec<(Vec2, Vec2, Vec2, f32, f32)> = Vec::new();
+    let mut parked: Vec<(Vec2, Vec2, usize)> = Vec::new();
+    let mut axis = Vec::with_capacity(pts.len());
+    let mut next_slot = 4.0;
+    let parking = c.full && lit.is_some() && !class.center_line && !class.path;
     for i in 0..pts.len() {
         let t = (pts[(i + 1).min(pts.len() - 1)] - pts[i.saturating_sub(1)]).normalize_or(Vec2::X);
         let perp = t.perp();
@@ -448,6 +510,16 @@ fn road(c: &mut Ctx, line: &[Vec2], class: &RoadClass, urban: &dyn Fn(Vec2) -> b
             c.min_h = c.min_h.min(y);
             c.max_h = c.max_h.max(y);
             c.mesh.vertex(Vec3::new(p.x, y, p.y), Vec3::Y, Vec2::new(u, half * s), color, seed4);
+            if s == 0.0 {
+                axis.push(Vec3::new(p.x, y, p.y));
+            }
+        }
+        if parking && u >= next_slot {
+            next_slot = u + 6.5;
+            if rng.next() < 0.2 {
+                let s = if rng.next() < 0.5 { 1.0 } else { -1.0 };
+                parked.push((pts[i] + perp * (class.half + 0.75) * s, t * s, (rng.next() * 8.0) as usize));
+            }
         }
         if i > 0 {
             let k = first + (i as u32 - 1) * 3;
@@ -466,12 +538,120 @@ fn road(c: &mut Ctx, line: &[Vec2], class: &RoadClass, urban: &dyn Fn(Vec2) -> b
             }
         }
     }
+    for (p, dir, paint) in parked {
+        // Estacionados en el arcén, con nieve encima.
+        let g = c.ground(p) + class.lift;
+        let col = rgb(car_paint(paint), SOLID);
+        c.mesh.boxy(Vec3::new(p.x, g + 0.25, p.y), dir, Vec2::new(2.1, 0.86), 0.72, col, [1, 0, 0, 0]);
+        let cabin = p - dir * 0.25;
+        c.mesh.boxy(Vec3::new(cabin.x, g + 0.97, cabin.y), dir, Vec2::new(1.1, 0.76), 0.55, rgb(car_paint(paint) * 0.4, SOLID), [1, 0, 0, 0]);
+    }
     if c.full {
         let iron = rgb(Vec3::splat(0.03), SOLID);
         for (foot, head, perp, g, tall) in poles {
             c.mesh.boxy(Vec3::new(foot.x, g - 0.3, foot.y), perp, Vec2::splat(0.07), tall + 0.3, iron, [0; 4]);
             let arm = (foot + head) * 0.5;
             c.mesh.boxy(Vec3::new(arm.x, g + tall - 0.02, arm.y), perp, Vec2::new(foot.distance(head) * 0.5 + 0.12, 0.09), 0.1, iron, [0; 4]);
+        }
+    }
+    axis
+}
+
+struct Piece {
+    line: Vec<Vec2>,
+    class: RoadClass,
+    seed: u32,
+}
+
+/// Cruces: semáforos donde se encuentran vías principales, señal de alto o
+/// ceda el paso donde una calle menor desemboca en una principal.
+fn junctions(c: &mut Ctx, pieces: &[Piece], signals: &mut [Vec<(f32, u8)>]) {
+    use std::collections::HashMap;
+    let mut nodes: HashMap<(i32, i32), Vec<(usize, usize)>> = HashMap::new();
+    for (pi, p) in pieces.iter().enumerate().filter(|(_, p)| p.class.density > 0.0) {
+        for (vi, v) in p.line.iter().enumerate() {
+            nodes.entry(((v.x * 2.0).round() as i32, (v.y * 2.0).round() as i32)).or_default().push((pi, vi));
+        }
+    }
+    let mut keys: Vec<_> = nodes.keys().copied().collect();
+    keys.sort_unstable();
+    let mut placed: Vec<Vec2> = Vec::new();
+    let iron = rgb(Vec3::splat(0.03), SOLID);
+    for key in keys {
+        let at = &nodes[&key];
+        if at.iter().all(|e| e.0 == at[0].0) {
+            continue;
+        }
+        let j = pieces[at[0].0].line[at[0].1];
+        // Brazos del cruce: (pieza, índice del vértice, dirección de salida).
+        let mut arms: Vec<(usize, usize, Vec2)> = Vec::new();
+        for &(pi, vi) in at {
+            let line = &pieces[pi].line;
+            if vi > 0 {
+                arms.push((pi, vi, (line[vi - 1] - j).normalize_or_zero()));
+            }
+            if vi + 1 < line.len() {
+                arms.push((pi, vi, (line[vi + 1] - j).normalize_or_zero()));
+            }
+        }
+        if arms.len() < 3 {
+            continue;
+        }
+        let major = |pi: usize| pieces[pi].class.center_line;
+        let along = |pi: usize, vi: usize| pieces[pi].line[..=vi].windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+        if at.iter().all(|e| major(e.0)) {
+            if placed.iter().any(|p| p.distance(j) < 32.0) {
+                continue;
+            }
+            placed.push(j);
+            let base = (mix(key.0 as u32 ^ mix(key.1 as u32)) & 127) as u8;
+            let reference = arms[0].2;
+            let mut seen: Vec<usize> = Vec::new();
+            for &(pi, vi, dir) in &arms {
+                let phase = base + if dir.dot(reference).abs() > 0.7 { 0 } else { 128 };
+                if !seen.contains(&pi) {
+                    seen.push(pi);
+                    signals[pi].push((along(pi, vi), phase));
+                }
+                let half = pieces[pi].class.half;
+                // Quien llega viaja contra `dir`; el poste va a su derecha.
+                let right = Vec2::new(dir.y, -dir.x);
+                let foot = j + dir * 7.0 + right * (half + 1.0);
+                let g = c.ground(foot);
+                for (k, color) in [Vec3::new(1.0, 0.1, 0.05), Vec3::new(1.0, 0.65, 0.05), Vec3::new(0.1, 1.0, 0.45)].into_iter().enumerate() {
+                    let p = foot + dir * 0.22;
+                    c.light(Vec3::new(p.x, g + 4.15 - 0.3 * k as f32, p.y), color, 1.0, SIGNAL, 0.1, phase as f32 / 255.0);
+                    c.lights.last_mut().unwrap().misc = [SIGNAL, 10, phase, k as u8];
+                }
+                if c.full {
+                    c.mesh.boxy(Vec3::new(foot.x, g - 0.3, foot.y), dir, Vec2::splat(0.06), 3.6, iron, [0; 4]);
+                    c.mesh.boxy(Vec3::new(foot.x, g + 3.3, foot.y), dir, Vec2::new(0.14, 0.17), 1.05, iron, [0; 4]);
+                    // Paso de cebra antes del cruce.
+                    let side = Vec2::new(-dir.y, dir.x);
+                    let lift = pieces[pi].class.lift + 0.05;
+                    let corner = |a: f32, b: f32| {
+                        let p = j + dir * (9.0 + a * 1.6) + side * half * b;
+                        (Vec3::new(p.x, c.ground(p) + lift, p.y), Vec2::new(half * b, a))
+                    };
+                    let quad = [corner(-1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0), corner(1.0, -1.0)];
+                    c.mesh.fan(&quad, Vec3::Y, rgb(Vec3::splat(0.55), SIGN), [4, 0, 0, 0]);
+                }
+            }
+        } else if c.full && at.iter().any(|e| major(e.0)) {
+            for &(pi, vi, dir) in arms.iter().filter(|a| !major(a.0)) {
+                if vi != 0 && vi + 1 != pieces[pi].line.len() {
+                    continue;
+                }
+                let right = Vec2::new(dir.y, -dir.x);
+                let foot = j + dir * 5.5 + right * (pieces[pi].class.half + 0.9);
+                let g = c.ground(foot);
+                c.mesh.boxy(Vec3::new(foot.x, g - 0.3, foot.y), dir, Vec2::splat(0.035), 2.4, iron, [0; 4]);
+                let (center, across) = (Vec3::new(foot.x + dir.x * 0.05, g + 2.35, foot.y + dir.y * 0.05), Vec3::new(right.x, 0.0, right.y) * 0.42);
+                let up = Vec3::Y * 0.42;
+                let quad = [(center - across - up, Vec2::new(-1.0, -1.0)), (center + across - up, Vec2::new(1.0, -1.0)), (center + across + up, Vec2::new(1.0, 1.0)), (center - across + up, Vec2::new(-1.0, 1.0))];
+                let kind = (mix(key.0 as u32 ^ pi as u32) & 1) as u8;
+                c.mesh.fan(&quad, Vec3::new(dir.x, 0.0, dir.y), rgb(Vec3::splat(0.8), SIGN), [kind, 0, 0, 0]);
+            }
         }
     }
 }
@@ -518,7 +698,7 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
     let size = size as f32;
     let hf_key = if key.z > crate::terrain::build::MAX_ZOOM { TileKey { z: key.z - 1, x: key.x / 2, y: key.y / 2 } } else { key };
     let hf = HeightField::load(hf_key, proj);
-    let mut c = Ctx { hf: &hf, origin, mesh: Mesh::default(), lights: Vec::new(), smoke: Vec::new(), full, min_h: f32::MAX, max_h: f32::MIN };
+    let mut c = Ctx { hf: &hf, origin, mesh: Mesh::default(), lights: Vec::new(), smoke: Vec::new(), chimneys: Vec::new(), full, min_h: f32::MAX, max_h: f32::MIN };
     let local = |p: &[f32; 2]| Vec2::new((p[0] - 0.5) * size, (p[1] - 0.5) * size);
     let world_seed = |p: Vec2| {
         let (wx, wz) = (((origin.x + p.x as f64) / 6.0).floor() as i64, ((origin.z + p.y as f64) / 6.0).floor() as i64);
@@ -593,6 +773,7 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
         count >= if full { 3 } else { 8 }
     };
 
+    let mut pieces: Vec<Piece> = Vec::new();
     if let Some(l) = layer("transportation") {
         for (fi, f) in l.features.iter().enumerate().filter(|(_, f)| f.kind == Kind::Line) {
             if l.text(f, "brunnel") == "tunnel" {
@@ -604,12 +785,25 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
             }
             for (pi, part) in f.parts.iter().enumerate() {
                 let line: Vec<Vec2> = part.iter().map(local).collect();
-                for piece in clip(&line, half) {
-                    if piece.len() >= 2 {
-                        road(&mut c, &piece, &class, &urban, mix((fi * 31 + pi) as u32 ^ key.x.wrapping_mul(977) ^ key.y));
+                for line in clip(&line, half) {
+                    if line.len() >= 2 {
+                        pieces.push(Piece { line, class, seed: mix((fi * 31 + pi) as u32 ^ key.x.wrapping_mul(977) ^ key.y) });
                     }
                 }
             }
+        }
+    }
+    let mut signals: Vec<Vec<(f32, u8)>> = vec![Vec::new(); pieces.len()];
+    junctions(&mut c, &pieces, &mut signals);
+    let mut roads = Vec::new();
+    for (p, signals) in pieces.iter().zip(signals) {
+        let pts = road(&mut c, &p.line, &p.class, &urban, p.seed);
+        if full && p.class.density > 0.0 && pts.len() >= 2 {
+            let mut cum = vec![0.0];
+            for w in pts.windows(2) {
+                cum.push(cum[cum.len() - 1] + Vec2::new(w[0].x, w[0].z).distance(Vec2::new(w[1].x, w[1].z)));
+            }
+            roads.push(RoadPath { pts, cum, half: p.class.half, speed: p.class.speed, density: p.class.density, signals });
         }
     }
 
@@ -652,5 +846,5 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
     }
 
     let (min_h, max_h) = if c.min_h > c.max_h { (0.0, 0.0) } else { (c.min_h, c.max_h) };
-    TownData { key, origin, size, min_h, max_h, verts: c.mesh.verts, indices: c.mesh.idx, lights: c.lights, smoke: c.smoke, buildings }
+    TownData { key, origin, size, min_h, max_h, verts: c.mesh.verts, indices: c.mesh.idx, lights: c.lights, smoke: c.smoke, buildings, roads, chimneys: c.chimneys }
 }
