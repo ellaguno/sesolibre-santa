@@ -60,6 +60,8 @@ pub struct Start {
     pub frozen: bool,
     pub hud: bool,
     pub menu: bool,
+    /// Nivel de calidad fijo en la ventana (0 = máxima); `None` = automático.
+    pub quality: Option<usize>,
     pub audio: bool,
     pub music: bool,
     pub volume: f32,
@@ -108,6 +110,9 @@ struct Args {
     hud: Option<bool>,
     menu: bool,
     goto: Option<String>,
+    quality: Option<usize>,
+    video: Option<String>,
+    seconds: Option<f32>,
     audio: bool,
     music: bool,
     volume: f32,
@@ -170,8 +175,15 @@ Trineo y cámara:
   --alt METROS                altura inicial sobre el terreno sin --pos (380)
   --agl                       la Y de --pos y --look es altura sobre el terreno (solo --capture)
 
-Video:
-  --capture DIR           renderiza cuadros PNG sin ventana, a paso de tiempo fijo
+Ventana:
+  --quality NIVEL         auto (por omisión: se ajusta sola para mantener la fluidez),
+                          alta, media o baja
+
+Video (sin ventana, a paso de tiempo fijo y calidad máxima; el mismo comando
+produce siempre el mismo resultado):
+  --video ARCHIVO.mp4     escribe el video con su sonido directamente (necesita ffmpeg)
+  --seconds N             duración; alternativa a --frames
+  --capture DIR           en vez de un video, cuadros PNG sueltos y audio.wav
   --frames N --fps N --size ANCHOxALTO --cloud-steps N
   --fur N                 multiplica las capas de pelo de los renos (2 en video)
   --bench                 con --capture: mide ms por cuadro sin escribir archivos";
@@ -193,6 +205,9 @@ fn parse_args() -> Result<Args> {
         hud: None,
         menu: false,
         goto: None,
+        quality: None,
+        video: None,
+        seconds: None,
         audio: true,
         music: true,
         volume: 1.0,
@@ -248,6 +263,17 @@ fn parse_args() -> Result<Args> {
             "--no-hud" => a.hud = Some(false),
             "--menu" => a.menu = true,
             "--goto" => a.goto = Some(val()?),
+            "--quality" => {
+                a.quality = match val()?.as_str() {
+                    "auto" => None,
+                    "alta" => Some(0),
+                    "media" => Some(2),
+                    "baja" => Some(4),
+                    _ => anyhow::bail!("--quality espera auto, alta, media o baja"),
+                }
+            }
+            "--video" => a.video = Some(val()?),
+            "--seconds" => a.seconds = Some(val()?.parse()?),
             "--no-audio" => a.audio = false,
             "--no-music" => a.music = false,
             "--volume" => a.volume = val()?.parse::<f32>()?.clamp(0.0, 2.0),
@@ -280,10 +306,11 @@ fn main() -> Result<()> {
         altitude: args.alt,
         routine: args.routine,
         manual: args.manual,
-        frozen: args.capture_dir.is_some(),
-        hud: args.hud.unwrap_or(args.capture_dir.is_none()),
+        frozen: args.capture_dir.is_some() || args.video.is_some(),
+        hud: args.hud.unwrap_or(args.capture_dir.is_none() && args.video.is_none()),
         menu: args.menu,
         goto: args.goto,
+        quality: args.quality,
         audio: args.audio,
         music: args.music,
         volume: args.volume,
@@ -297,10 +324,14 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
-    match args.capture_dir {
+    let frames = args.seconds.map_or(args.frames, |s| (s * args.fps as f32).round().max(1.0) as u32);
+    // --video usa una carpeta temporal propia para sus archivos intermedios.
+    let capture_dir = args.capture_dir.clone().or_else(|| args.video.as_ref().map(|_| std::env::temp_dir().join(format!("trineo-{}", std::process::id())).to_string_lossy().into_owned()));
+    match capture_dir {
         Some(dir) => capture::run(&capture::Job {
             dir: &dir,
-            frames: args.frames,
+            video: args.video.as_deref(),
+            frames,
             fps: args.fps,
             width: args.width,
             height: args.height,

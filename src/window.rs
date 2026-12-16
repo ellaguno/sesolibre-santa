@@ -27,6 +27,47 @@ struct State {
     renderer: Renderer,
 }
 
+/// Niveles de calidad: (escala de la resolución interna, capas de pelo, pasos de nube).
+const LEVELS: [(f32, f32, f32); 5] = [(1.0, 1.0, 1.0), (0.85, 1.0, 0.9), (0.72, 0.8, 0.75), (0.6, 0.6, 0.6), (0.5, 0.5, 0.5)];
+
+/// Ajuste automático: baja de nivel si los cuadros tardan, sube si sobran.
+struct Quality {
+    level: usize,
+    auto: bool,
+    /// Tiempo medio por cuadro, suavizado (s).
+    frame: f32,
+    since_change: f32,
+    /// Tras subir y tener que volver a bajar, no reintentar en un rato.
+    hold: f32,
+    raised: bool,
+}
+
+impl Quality {
+    /// Devuelve cierto si cambió de nivel.
+    fn tick(&mut self, dt: f32) -> bool {
+        self.frame += (dt - self.frame) * (dt * 2.0).min(1.0);
+        self.since_change += dt;
+        self.hold -= dt;
+        if !self.auto || self.since_change < 1.5 {
+            return false;
+        }
+        if self.frame > 1.0 / 27.0 && self.level + 1 < LEVELS.len() {
+            if self.raised && self.since_change < 8.0 {
+                self.hold = 90.0;
+            }
+            self.level += 1;
+            self.raised = false;
+        } else if self.frame < 1.0 / 50.0 && self.level > 0 && self.hold <= 0.0 && self.since_change > 4.0 {
+            self.level -= 1;
+            self.raised = true;
+        } else {
+            return false;
+        }
+        self.since_change = 0.0;
+        true
+    }
+}
+
 struct App {
     instance: wgpu::Instance,
     settings: Settings,
@@ -34,6 +75,7 @@ struct App {
     cloud_steps: u32,
     frame: u32,
     state: Option<State>,
+    quality: Quality,
     game: Game,
     sound: Option<crate::audio::output::Output>,
     keys: HashSet<KeyCode>,
@@ -91,16 +133,23 @@ impl App {
             self.game.auto = false;
         }
         let Some(st) = self.state.as_mut() else { return };
+        // La carga del mundo no cuenta para medir el rendimiento.
+        let busy = st.renderer.terrain.loading() + st.renderer.town.loading() > 0;
+        if (!busy && self.quality.tick(dt)) || self.frame == 0 {
+            let scale = LEVELS[self.quality.level].0;
+            st.renderer.resize(&st.gpu.device, ((st.config.width as f32 * scale) as u32).max(16), ((st.config.height as f32 * scale) as u32).max(16));
+        }
+        let (_, fur, clouds) = LEVELS[self.quality.level];
         let time = (now - self.start_time).as_secs_f32();
         let camera = self.game.step(&st.gpu.device, &st.gpu.queue, &mut st.renderer, &controls, dt, time, false);
         let sleigh = self.game.flight.pose;
-        st.renderer.animate(&st.gpu.queue, &camera, &sleigh, dt, time, 1.0);
+        st.renderer.animate(&st.gpu.queue, &camera, &sleigh, dt, time, fur);
         if let Some(out) = &self.sound {
             if let Ok(mut s) = out.shared.lock() {
                 s.scene = self.game.scene(&st.renderer);
             }
         }
-        let (w, h) = st.renderer.size();
+        let (w, h) = (st.config.width, st.config.height);
         let hud = self.game.hud(w, h, &st.renderer);
         st.renderer.set_hud(&st.gpu.queue, &hud);
 
@@ -110,8 +159,10 @@ impl App {
             let fps = self.fps_frames as f32 / span;
             let (tiles, trees) = st.renderer.terrain.stats();
             st.window.set_title(&format!(
-                "Trineo nocturno — {fps:.0} fps ({:.1} ms) · {:.0} km/h · {} regalos · {tiles} teselas · {trees} árboles · cargando {}",
+                "Trineo nocturno — {fps:.0} fps ({:.1} ms) · calidad {}{} · {:.0} km/h · {} regalos · {tiles} teselas · {trees} árboles · cargando {}",
                 1000.0 / fps,
+                LEVELS.len() - self.quality.level,
+                if self.quality.auto { " auto" } else { "" },
                 sleigh.speed * 3.6,
                 self.game.delivered(&st.renderer),
                 st.renderer.terrain.loading()
@@ -144,7 +195,7 @@ impl App {
             sky: &sky,
             exposure: set.exposure,
             cloud_cover: set.cloud_cover,
-            cloud_steps: self.cloud_steps,
+            cloud_steps: ((self.cloud_steps as f32 * clouds) as u32).max(8),
             wind: set.wind * time,
             moon_scale: set.moon_scale,
             cloud_layer: (set.cloud_base, set.cloud_base + 1400.0),
@@ -182,7 +233,8 @@ impl ApplicationHandler for App {
                         st.config.width = size.width;
                         st.config.height = size.height;
                         st.surface.configure(&st.gpu.device, &st.config);
-                        st.renderer.resize(&st.gpu.device, size.width, size.height);
+                        let scale = LEVELS[self.quality.level].0;
+                        st.renderer.resize(&st.gpu.device, ((size.width as f32 * scale) as u32).max(16), ((size.height as f32 * scale) as u32).max(16));
                     }
                 }
             }
@@ -255,6 +307,7 @@ pub fn run(settings: Settings, start: Start, cloud_steps: u32) -> Result<()> {
         cloud_steps,
         frame: 0,
         state: None,
+        quality: Quality { level: start.quality.unwrap_or(1).min(LEVELS.len() - 1), auto: start.quality.is_none(), frame: 1.0 / 40.0, since_change: 0.0, hold: 0.0, raised: false },
         game,
         sound,
         start,

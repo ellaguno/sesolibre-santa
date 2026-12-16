@@ -16,6 +16,8 @@ const OUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 pub struct Job<'a> {
     pub dir: &'a str,
+    /// Si se da, los cuadros van directos a ffmpeg y sale este archivo.
+    pub video: Option<&'a str>,
     pub frames: u32,
     pub fps: u32,
     pub width: u32,
@@ -79,6 +81,23 @@ pub fn run(job: &Job) -> Result<()> {
     let dt = 1.0 / fps as f32;
     let mut pixels = vec![0u8; (row * height) as usize];
     let started = std::time::Instant::now();
+    // Medición: se descartan los primeros cuadros, que cargan el mundo.
+    const WARMUP: u32 = 30;
+    let mut spent = [0.0f64; 3];
+    let mut measured = started;
+    let silent_video = Path::new(dir).join("video.mp4");
+    let mut encoder_proc = match job.video.filter(|_| !job.bench) {
+        Some(_) => Some(
+            std::process::Command::new("ffmpeg")
+                .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{width}x{height}"), "-r", &fps.to_string(), "-i", "-"])
+                .args(["-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p"])
+                .arg(&silent_video)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .context("no se pudo ejecutar ffmpeg; instálelo o use --capture DIR")?,
+        ),
+        None => None,
+    };
     let mut last_label = "";
     const AUDIO_RATE: u32 = 48_000;
     let mut engine = if job.start.audio && !job.bench { Some(crate::audio::Engine::new(AUDIO_RATE as f32, job.start.song)?) } else { None };
@@ -89,7 +108,13 @@ pub fn run(job: &Job) -> Result<()> {
     let mut sound: Vec<f32> = Vec::new();
     for i in 0..frames {
         let time = i as f32 * dt;
+        if i == WARMUP.min(frames - 1) {
+            spent = [0.0; 3];
+            measured = std::time::Instant::now();
+        }
+        let t0 = std::time::Instant::now();
         let camera = game.step(&gpu.device, &gpu.queue, &mut renderer, &Controls::default(), dt, time, true);
+        let t1 = std::time::Instant::now();
         if !game.frozen && game.pilot.label() != last_label {
             last_label = game.pilot.label();
             let p = game.flight.pose;
@@ -124,6 +149,7 @@ pub fn run(job: &Job) -> Result<()> {
             moon_scale: set.moon_scale,
             cloud_layer: (set.cloud_base, set.cloud_base + 1400.0),
         };
+        let t2 = std::time::Instant::now();
         renderer.render(&gpu.queue, &mut encoder, &target_view, &camera, &frame);
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
@@ -152,7 +178,19 @@ pub fn run(job: &Job) -> Result<()> {
         }
         readback.unmap();
 
+        let t3 = std::time::Instant::now();
+        spent[0] += (t1 - t0).as_secs_f64();
+        spent[1] += (t2 - t1).as_secs_f64();
+        spent[2] += (t3 - t2).as_secs_f64();
         if job.bench {
+            continue;
+        }
+        if let Some(p) = encoder_proc.as_mut() {
+            use std::io::Write;
+            p.stdin.as_mut().context("ffmpeg sin entrada")?.write_all(&pixels).context("ffmpeg dejó de aceptar cuadros")?;
+            if i % (fps * 5) == 0 || i + 1 == frames {
+                log::info!("{:.0} de {:.0} s", (i + 1) as f32 / fps as f32, frames as f32 / fps as f32);
+            }
             continue;
         }
         let path = Path::new(dir).join(format!("cuadro_{i:05}.png"));
@@ -165,11 +203,39 @@ pub fn run(job: &Job) -> Result<()> {
     let (towns, buildings, lights) = renderer.town.stats();
     log::info!("último cuadro: {tiles} teselas, {trees} árboles; poblaciones: {towns} teselas, {buildings} edificios, {lights} luces, {} coches, {} regalos entregados", renderer.town.life.cars, game.delivered(&renderer));
     if job.bench {
+        let n = (frames - WARMUP.min(frames - 1)) as f64;
+        let ms = |v: f64| v * 1000.0 / n;
         println!(
-            "{:.2} ms por cuadro ({width}x{height}, {} pasos de nube, incluye lectura a CPU)",
-            started.elapsed().as_secs_f64() * 1000.0 / frames as f64,
-            job.cloud_steps
+            "{:.2} ms por cuadro ({width}x{height}, {} pasos de nube): mundo y vuelo {:.2}, animación {:.2}, dibujo y lectura {:.2}; carga inicial {:.1} s",
+            ms(measured.elapsed().as_secs_f64()),
+            job.cloud_steps,
+            ms(spent[0]),
+            ms(spent[1]),
+            ms(spent[2]),
+            (measured - started).as_secs_f64()
         );
+        return Ok(());
+    }
+    if let (Some(mut p), Some(out)) = (encoder_proc, job.video) {
+        drop(p.stdin.take());
+        anyhow::ensure!(p.wait()?.success(), "ffmpeg falló al codificar el video");
+        if engine.is_some() {
+            let wav = Path::new(dir).join("audio.wav");
+            crate::audio::write_wav(&wav, AUDIO_RATE, &sound)?;
+            let ok = std::process::Command::new("ffmpeg")
+                .args(["-y", "-loglevel", "error", "-i"])
+                .arg(&silent_video)
+                .arg("-i")
+                .arg(&wav)
+                .args(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", out])
+                .status()?
+                .success();
+            anyhow::ensure!(ok, "ffmpeg falló al unir el sonido");
+        } else {
+            std::fs::copy(&silent_video, out)?;
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        println!("{out}: {:.1} s a {fps} cuadros por segundo, {width}x{height}", frames as f32 / fps as f32);
         return Ok(());
     }
     if engine.is_some() {
