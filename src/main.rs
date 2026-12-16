@@ -1,0 +1,218 @@
+mod astro;
+mod camera;
+mod flight;
+mod geo;
+mod capture;
+mod noise;
+mod renderer;
+mod team;
+mod terrain;
+mod town;
+mod vector;
+mod window;
+
+use anyhow::{Context, Result};
+use glam::{DVec3, Vec2, Vec3};
+
+/// Parámetros del mundo que comparten la ventana y la captura.
+#[derive(Clone)]
+pub struct Settings {
+    /// Instante inicial, segundos Unix UTC.
+    pub unix_start: f64,
+    pub lat: f64,
+    pub lon: f64,
+    pub cloud_cover: f32,
+    /// Base de las nubes, metros sobre el nivel del mar.
+    pub cloud_base: f32,
+    pub moon_scale: f32,
+    pub exposure: f32,
+    /// Viento en m/s (este, sur).
+    pub wind: Vec2,
+}
+
+impl Settings {
+    pub fn sky(&self, time: f32) -> astro::Sky {
+        astro::compute(self.unix_start + time as f64, self.lat, self.lon)
+    }
+}
+
+/// Punto de partida y vista, comunes a la ventana y a la captura.
+pub struct Start {
+    /// Postura inicial del trineo; `None` = sobre el origen del mundo.
+    pub sleigh: Option<team::SleighPose>,
+    pub view: flight::View,
+    pub fov: f32,
+    pub show_team: bool,
+    /// Con --agl: ojos y objetivo dados como altura sobre el terreno.
+    pub above_ground: Option<(DVec3, DVec3)>,
+}
+
+pub struct Gpu {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+}
+
+pub async fn request_gpu(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<(wgpu::Adapter, Gpu)> {
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: surface,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })
+        .await
+        .context("no se encontró un adaptador gráfico compatible")?;
+    let info = adapter.get_info();
+    log::info!("GPU: {} ({:?}, {:?})", info.name, info.device_type, info.backend);
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor { label: Some("trineo"), ..Default::default() })
+        .await?;
+    Ok((adapter, Gpu { device, queue }))
+}
+
+struct Args {
+    capture_dir: Option<String>,
+    frames: u32,
+    fps: u32,
+    width: u32,
+    height: u32,
+    cloud_steps: u32,
+    bench: bool,
+    view: flight::View,
+    show_team: bool,
+    agl: bool,
+    fur: f32,
+    pos: Option<DVec3>,
+    look: Option<DVec3>,
+    fov: f32,
+    settings: Settings,
+}
+
+fn vec3(s: &str) -> Result<DVec3> {
+    let v: Vec<f64> = s.split(',').map(|x| x.trim().parse()).collect::<Result<_, _>>()?;
+    anyhow::ensure!(v.len() == 3, "se esperaba X,Y,Z");
+    Ok(DVec3::new(v[0], v[1], v[2]))
+}
+
+const HELP: &str = "trineo [opciones]
+
+Sin --capture abre la ventana interactiva:
+  A/D o ←/→ girar · W/S o ↑/↓ picar/subir · R/F acelerar/frenar · Shift turbo
+  V cambiar de vista · botón derecho + ratón mirar alrededor · Esc salir
+
+Mundo:
+  --utc AAAA-MM-DDTHH:MM  fecha y hora UTC (por omisión 2026-12-24T21:30, Nochebuena con luna llena)
+  --lat G --lon G         lugar en grados (por omisión 47.27 N, 11.39 E: Innsbruck)
+  --clouds 0..1           cobertura de nubes (0.35)
+  --cloud-base M          altura de la base de las nubes sobre el mar (2600)
+  --moon-scale N          tamaño de la luna respecto al real (2.2)
+  --exposure N            exposición (0.6)
+
+Trineo y cámara:
+  --pos X,Y,Z  --look X,Y,Z   dónde están los ojos del pasajero y hacia dónde va el trineo
+                              (metros; +X este, +Z sur, Y = altitud sobre el mar)
+  --view VISTA                asiento (por omisión), detras, lado o frente
+  --fov GRADOS                campo de visión vertical (60)
+  --no-team                   oculta renos y trineo
+  --agl                       la Y de --pos y --look es altura sobre el terreno (solo --capture)
+
+Video:
+  --capture DIR           renderiza cuadros PNG sin ventana, a paso de tiempo fijo
+  --frames N --fps N --size ANCHOxALTO --cloud-steps N
+  --fur N                 multiplica las capas de pelo de los renos (2 en video)
+  --bench                 con --capture: mide ms por cuadro sin escribir archivos";
+
+fn parse_args() -> Result<Args> {
+    let mut a = Args {
+        capture_dir: None,
+        frames: 120,
+        fps: 30,
+        width: 1920,
+        height: 1080,
+        cloud_steps: 0,
+        bench: false,
+        view: flight::View::Seat,
+        show_team: true,
+        agl: false,
+        fur: 0.0,
+        pos: None,
+        look: None,
+        fov: 60.0,
+        settings: Settings {
+            unix_start: astro::unix_from_civil(2026, 12, 24, 21, 30),
+            lat: 47.27,
+            lon: 11.39,
+            cloud_cover: 0.35,
+            cloud_base: 2600.0,
+            moon_scale: 2.2,
+            exposure: 0.6,
+            wind: Vec2::new(16.0, 7.0),
+        },
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        let mut val = || it.next().with_context(|| format!("falta el valor de {arg}"));
+        match arg.as_str() {
+            "--capture" => a.capture_dir = Some(val()?),
+            "--frames" => a.frames = val()?.parse()?,
+            "--fps" => a.fps = val()?.parse()?,
+            "--cloud-steps" => a.cloud_steps = val()?.parse()?,
+            "--size" => {
+                let v = val()?;
+                let (w, h) = v.split_once('x').context("--size espera ANCHOxALTO")?;
+                a.width = w.parse()?;
+                a.height = h.parse()?;
+            }
+            "--utc" => a.settings.unix_start = astro::parse_utc(&val()?).context("--utc espera AAAA-MM-DDTHH:MM")?,
+            "--lat" => a.settings.lat = val()?.parse()?,
+            "--lon" => a.settings.lon = val()?.parse()?,
+            "--clouds" => a.settings.cloud_cover = val()?.parse()?,
+            "--cloud-base" => a.settings.cloud_base = val()?.parse()?,
+            "--moon-scale" => a.settings.moon_scale = val()?.parse()?,
+            "--exposure" => a.settings.exposure = val()?.parse()?,
+            "--pos" => a.pos = Some(vec3(&val()?)?),
+            "--look" => a.look = Some(vec3(&val()?)?),
+            "--fov" => a.fov = val()?.parse()?,
+            "--bench" => a.bench = true,
+            "--view" => a.view = flight::View::parse(&val()?).context("--view espera asiento, detras, lado o frente")?,
+            "--no-team" => a.show_team = false,
+            "--agl" => a.agl = true,
+            "--fur" => a.fur = val()?.parse()?,
+            "-h" | "--help" => {
+                println!("{HELP}");
+                std::process::exit(0);
+            }
+            other => anyhow::bail!("argumento desconocido: {other} (use --help)"),
+        }
+    }
+    Ok(a)
+}
+
+fn main() -> Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,trineo=info")).init();
+    let args = parse_args()?;
+    let sky = args.settings.sky(0.0);
+    let deg = |v: Vec3| (v.y.asin().to_degrees(), v.x.atan2(-v.z).to_degrees().rem_euclid(360.0));
+    let ((ma, mz), (sa, _)) = (deg(sky.moon_dir), deg(sky.sun_dir));
+    log::info!("luna: altura {ma:.1}°, acimut {mz:.1}°, iluminada {:.0} %; sol: altura {sa:.1}°", sky.moon_phase * 100.0);
+
+    // Con --pos los ojos del pasajero quedan justo ahí, mirando hacia --look.
+    let eyes = args.pos.map(|eye| (eye, args.look.unwrap_or(eye + DVec3::new(0.0, 0.0, -1.0))));
+    let sleigh = eyes.map(|(eye, look)| flight::sleigh_at(eye, look));
+    let start = Start { sleigh, view: args.view, fov: args.fov.to_radians(), show_team: args.show_team, above_ground: eyes.filter(|_| args.agl) };
+    match args.capture_dir {
+        Some(dir) => capture::run(&capture::Job {
+            dir: &dir,
+            frames: args.frames,
+            fps: args.fps,
+            width: args.width,
+            height: args.height,
+            cloud_steps: if args.cloud_steps > 0 { args.cloud_steps } else { 128 },
+            fur_quality: if args.fur > 0.0 { args.fur } else { 2.0 },
+            bench: args.bench,
+            start: &start,
+            settings: &args.settings,
+        }),
+        None => window::run(args.settings, start, if args.cloud_steps > 0 { args.cloud_steps } else { 64 }),
+    }
+}

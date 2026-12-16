@@ -1,0 +1,54 @@
+//! Proyección: teselas Web Mercator -> plano local en metros alrededor del
+//! origen del mundo (+X este, +Z sur). La escala se fija a la latitud del
+//! origen, así que la distorsión crece al alejarse cientos de kilómetros.
+
+use std::f64::consts::PI;
+
+pub const EARTH_CIRCUMFERENCE: f64 = 40_075_016.686;
+pub const EARTH_RADIUS: f64 = 6_371_000.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct TileKey {
+    pub z: u8,
+    pub x: u32,
+    pub y: u32,
+}
+
+impl TileKey {
+    pub fn children(self) -> [TileKey; 4] {
+        let (z, x, y) = (self.z + 1, self.x * 2, self.y * 2);
+        [TileKey { z, x, y }, TileKey { z, x: x + 1, y }, TileKey { z, x, y: y + 1 }, TileKey { z, x: x + 1, y: y + 1 }]
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Projection {
+    u0: f64,
+    v0: f64,
+    /// Metros de mundo por unidad Mercator normalizada.
+    scale: f64,
+}
+
+impl Projection {
+    pub fn new(lat_deg: f64, lon_deg: f64) -> Self {
+        let phi = lat_deg.to_radians();
+        Self {
+            u0: (lon_deg + 180.0) / 360.0,
+            v0: (1.0 - (phi.tan() + 1.0 / phi.cos()).ln() / PI) * 0.5,
+            scale: EARTH_CIRCUMFERENCE * phi.cos(),
+        }
+    }
+
+    /// Esquina noroeste (x, z) y lado en metros de una tesela.
+    pub fn tile_bounds(&self, key: TileKey) -> (f64, f64, f64) {
+        let n = (1u64 << key.z) as f64;
+        ((key.x as f64 / n - self.u0) * self.scale, (key.y as f64 / n - self.v0) * self.scale, self.scale / n)
+    }
+
+    /// Tesela de nivel `z` que contiene el punto de mundo (x, z).
+    pub fn tile_at(&self, z: u8, x: f64, zz: f64) -> TileKey {
+        let n = (1u64 << z) as f64;
+        let clamp = |v: f64| (v * n).floor().clamp(0.0, n - 1.0) as u32;
+        TileKey { z, x: clamp((x / self.scale + self.u0).rem_euclid(1.0)), y: clamp(zz / self.scale + self.v0) }
+    }
+}

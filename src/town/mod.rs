@@ -1,0 +1,323 @@
+//! Poblaciones: edificios, calles y luces sacados de OpenStreetMap.
+//!
+//! Dos niveles: cerca de la cámara, teselas de nivel 14 con toda la
+//! geometría; hasta el horizonte cercano, teselas de nivel 13 que solo
+//! aportan puntos de luz (farolas, ventanas, guirnaldas).
+
+mod build;
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{mpsc, Arc, Mutex},
+};
+
+use glam::{DVec3, Mat4, Vec3};
+use wgpu::util::DeviceExt;
+
+use crate::{
+    geo::{Projection, TileKey, EARTH_RADIUS},
+    renderer::{fullscreen, l_uniform, layout, pipeline, shader, PipeSpec, ADDITIVE, HDR_FORMAT},
+    vector,
+};
+use build::{Light, Puff, TownData, TownVertex};
+
+const FAR_ZOOM: u8 = 13;
+/// Hasta aquí se ven las luces de las poblaciones.
+const FAR_RADIUS: f64 = 17_000.0;
+/// Dentro de esta distancia se construye la geometría completa.
+const NEAR_RADIUS: f64 = 3_000.0;
+const UPLOADS_PER_FRAME: usize = 3;
+const MAX_TILES: usize = 260;
+
+struct Tile {
+    origin: DVec3,
+    size: f32,
+    min_h: f32,
+    max_h: f32,
+    ubuf: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    mesh: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
+    lights: Option<(wgpu::Buffer, u32)>,
+    smoke: Option<(wgpu::Buffer, u32)>,
+    buildings: u32,
+    last_used: u64,
+}
+
+enum Slot {
+    Loading,
+    Ready(Box<Tile>),
+}
+
+pub struct Town {
+    proj: Projection,
+    tiles: HashMap<TileKey, Slot>,
+    jobs: mpsc::Sender<TileKey>,
+    done: mpsc::Receiver<TownData>,
+    ready_queue: VecDeque<TownData>,
+    loading: usize,
+    frame: u64,
+    tile_layout: wgpu::BindGroupLayout,
+    mesh_pipeline: wgpu::RenderPipeline,
+    light_pipeline: wgpu::RenderPipeline,
+    smoke_pipeline: wgpu::RenderPipeline,
+    draw: Vec<TileKey>,
+    pub visible: bool,
+}
+
+impl Town {
+    pub fn new(device: &wgpu::Device, scene_layout: &wgpu::BindGroupLayout, lat: f64, lon: f64) -> Self {
+        let proj = Projection::new(lat, lon);
+        let (jobs, job_rx) = mpsc::channel::<TileKey>();
+        let (done_tx, done) = mpsc::channel::<TownData>();
+        let job_rx = Arc::new(Mutex::new(job_rx));
+        for _ in 0..4 {
+            let (job_rx, done_tx) = (job_rx.clone(), done_tx.clone());
+            std::thread::spawn(move || loop {
+                let Ok(key) = job_rx.lock().unwrap().recv() else { break };
+                // Sin mapa (sin red ni caché) la tesela queda vacía.
+                let bytes = vector::fetch(key).map_err(|e| log::warn!("sin mapa para {key:?}: {e:#}")).unwrap_or_default();
+                if done_tx.send(build::build(key, &proj, &bytes)).is_err() {
+                    break;
+                }
+            });
+        }
+
+        let tile_layout = layout(device, "población", &[l_uniform(0)]);
+        let layouts = [scene_layout, &tile_layout];
+        let m_mesh = shader(device, "town", include_str!("../shaders/town.wgsl"), true);
+        let m_light = shader(device, "lights", include_str!("../shaders/lights.wgsl"), true);
+        let m_smoke = shader(device, "smoke", include_str!("../shaders/smoke.wgsl"), true);
+
+        let mesh_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Unorm8x4, 4 => Uint8x4];
+        let mesh_pipeline = pipeline(device, PipeSpec {
+            depth: Some((true, wgpu::CompareFunction::Greater)),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<TownVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &mesh_attrs,
+            })],
+            ..fullscreen("town", &layouts, &m_mesh, HDR_FORMAT)
+        });
+        let light_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4, 2 => Uint8x4];
+        let light_pipeline = pipeline(device, PipeSpec {
+            depth: Some((false, wgpu::CompareFunction::Greater)),
+            blend: Some(ADDITIVE),
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<Light>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &light_attrs,
+            })],
+            ..fullscreen("lights", &layouts, &m_light, HDR_FORMAT)
+        });
+        let smoke_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4];
+        let smoke_pipeline = pipeline(device, PipeSpec {
+            depth: Some((false, wgpu::CompareFunction::Greater)),
+            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<Puff>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &smoke_attrs,
+            })],
+            ..fullscreen("smoke", &layouts, &m_smoke, HDR_FORMAT)
+        });
+
+        Self {
+            proj,
+            tiles: HashMap::new(),
+            jobs,
+            done,
+            ready_queue: VecDeque::new(),
+            loading: 0,
+            frame: 0,
+            tile_layout,
+            mesh_pipeline,
+            light_pipeline,
+            smoke_pipeline,
+            draw: Vec::new(),
+            visible: true,
+        }
+    }
+
+    pub fn loading(&self) -> usize {
+        self.loading
+    }
+
+    fn request(&mut self, key: TileKey) {
+        if !self.tiles.contains_key(&key) {
+            self.tiles.insert(key, Slot::Loading);
+            self.loading += 1;
+            let _ = self.jobs.send(key);
+        }
+    }
+
+    /// Lista para dibujarse; de paso la marca como usada.
+    fn touch(&mut self, key: TileKey) -> bool {
+        let frame = self.frame;
+        match self.tiles.get_mut(&key) {
+            Some(Slot::Ready(t)) => {
+                t.last_used = frame;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn upload(&mut self, device: &wgpu::Device, d: TownData) {
+        let buf = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
+        let ubuf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("población"),
+            size: 32,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("población"),
+            layout: &self.tile_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() }],
+        });
+        let tile = Tile {
+            origin: d.origin,
+            size: d.size,
+            min_h: d.min_h,
+            max_h: d.max_h,
+            ubuf,
+            bind,
+            mesh: (!d.indices.is_empty()).then(|| {
+                (
+                    buf("población", bytemuck::cast_slice(&d.verts), wgpu::BufferUsages::VERTEX),
+                    buf("población", bytemuck::cast_slice(&d.indices), wgpu::BufferUsages::INDEX),
+                    d.indices.len() as u32,
+                )
+            }),
+            lights: (!d.lights.is_empty()).then(|| (buf("luces", bytemuck::cast_slice(&d.lights), wgpu::BufferUsages::VERTEX), d.lights.len() as u32)),
+            smoke: (!d.smoke.is_empty()).then(|| (buf("humo", bytemuck::cast_slice(&d.smoke), wgpu::BufferUsages::VERTEX), d.smoke.len() as u32)),
+            buildings: d.buildings,
+            last_used: self.frame,
+        };
+        if matches!(self.tiles.insert(d.key, Slot::Ready(Box::new(tile))), Some(Slot::Loading)) {
+            self.loading -= 1;
+        }
+    }
+
+    pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, cam: DVec3, view_proj: Mat4) {
+        self.frame += 1;
+        self.ready_queue.extend(self.done.try_iter());
+        for _ in 0..UPLOADS_PER_FRAME {
+            let Some(d) = self.ready_queue.pop_front() else { break };
+            self.upload(device, d);
+        }
+
+        self.draw.clear();
+        let (_, _, size) = self.proj.tile_bounds(TileKey { z: FAR_ZOOM, x: 0, y: 0 });
+        let reach = (FAR_RADIUS / size).ceil() as i64;
+        let center = self.proj.tile_at(FAR_ZOOM, cam.x, cam.z);
+        let n = 1i64 << FAR_ZOOM;
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                let (x, y) = (center.x as i64 + dx, center.y as i64 + dy);
+                if x < 0 || y < 0 || x >= n || y >= n {
+                    continue;
+                }
+                let key = TileKey { z: FAR_ZOOM, x: x as u32, y: y as u32 };
+                let (x0, z0, size) = self.proj.tile_bounds(key);
+                let (ddx, ddz) = ((x0 - cam.x).max(cam.x - (x0 + size)).max(0.0), (z0 - cam.z).max(cam.z - (z0 + size)).max(0.0));
+                let dist = ddx.hypot(ddz);
+                if dist > FAR_RADIUS {
+                    continue;
+                }
+                self.request(key);
+                let far_ready = self.touch(key);
+                if dist < NEAR_RADIUS {
+                    let children = key.children();
+                    for c in children {
+                        self.request(c);
+                    }
+                    let ready: Vec<bool> = children.iter().map(|c| self.touch(*c)).collect();
+                    if ready.iter().all(|r| *r) {
+                        self.draw.extend(children);
+                        continue;
+                    }
+                }
+                if far_ready {
+                    self.draw.push(key);
+                }
+            }
+        }
+
+        let r = |i: usize| view_proj.row(i);
+        let planes = [r(3) + r(0), r(3) - r(0), r(3) + r(1), r(3) - r(1)];
+        let tiles = &self.tiles;
+        self.draw.retain(|key| {
+            let Some(Slot::Ready(t)) = tiles.get(key) else { return false };
+            if t.mesh.is_none() && t.lights.is_none() {
+                return false;
+            }
+            let off = (t.origin - cam).as_vec3();
+            let half = t.size * 0.5;
+            let far = Vec3::new(off.x.abs() + half, 0.0, off.z.abs() + half).length();
+            let drop = far * far / (2.0 * EARTH_RADIUS as f32);
+            let mid = Vec3::new(off.x, off.y + (t.min_h + t.max_h) * 0.5 - drop * 0.5, off.z);
+            let rad = Vec3::new(half, (t.max_h - t.min_h) * 0.5 + drop * 0.5 + 60.0, half).length();
+            if !planes.iter().all(|p| p.truncate().dot(mid) + p.w > -rad * p.truncate().length()) {
+                return false;
+            }
+            queue.write_buffer(&t.ubuf, 0, bytemuck::cast_slice(&[off.x, off.y, off.z, t.size, 0.0, key.z as f32, 0.0, 0.0]));
+            true
+        });
+
+        if self.tiles.len() > MAX_TILES {
+            let frame = self.frame;
+            self.tiles.retain(|_, s| !matches!(s, Slot::Ready(t) if frame - t.last_used > 600));
+        }
+    }
+
+    fn ready_tiles(&self) -> impl Iterator<Item = &Tile> {
+        self.draw.iter().filter_map(|k| match self.tiles.get(k) {
+            Some(Slot::Ready(t)) => Some(&**t),
+            _ => None,
+        })
+    }
+
+    /// Edificios y calles: van con la geometría opaca de la escena.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if !self.visible {
+            return;
+        }
+        pass.set_pipeline(&self.mesh_pipeline);
+        for t in self.ready_tiles() {
+            let Some((vbuf, ibuf, count)) = &t.mesh else { continue };
+            pass.set_bind_group(1, &t.bind, &[]);
+            pass.set_vertex_buffer(0, vbuf.slice(..));
+            pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..*count, 0, 0..1);
+        }
+    }
+
+    /// Humo y puntos de luz: al final, mezclados sobre lo opaco.
+    pub fn draw_effects(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if !self.visible {
+            return;
+        }
+        pass.set_pipeline(&self.smoke_pipeline);
+        for t in self.ready_tiles() {
+            let Some((buf, count)) = &t.smoke else { continue };
+            pass.set_bind_group(1, &t.bind, &[]);
+            pass.set_vertex_buffer(0, buf.slice(..));
+            pass.draw(0..4, 0..*count);
+        }
+        pass.set_pipeline(&self.light_pipeline);
+        for t in self.ready_tiles() {
+            let Some((buf, count)) = &t.lights else { continue };
+            pass.set_bind_group(1, &t.bind, &[]);
+            pass.set_vertex_buffer(0, buf.slice(..));
+            pass.draw(0..4, 0..*count);
+        }
+    }
+
+    /// (teselas dibujadas, edificios con geometría, luces) del último cuadro.
+    pub fn stats(&self) -> (usize, u32, u32) {
+        self.ready_tiles().fold((0, 0, 0), |(n, b, l), t| (n + 1, b + if t.mesh.is_some() { t.buildings } else { 0 }, l + t.lights.as_ref().map_or(0, |x| x.1)))
+    }
+}
