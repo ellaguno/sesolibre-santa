@@ -612,10 +612,12 @@ impl Renderer {
             if self.terrain.loading() == 0 && self.town.loading() == 0 {
                 break;
             }
-            // Entregar lo subido y liberar la memoria de paso: sin esto se
-            // acumularía hasta el primer cuadro dibujado.
+            // Entregar lo subido y esperar a la GPU para liberar la memoria de
+            // paso: si no, una GPU lenta la acumula hasta agotarla.
             queue.submit([]);
-            let _ = device.poll(wgpu::PollType::Poll);
+            if let Err(e) = device.poll(wgpu::PollType::wait_indefinitely()) {
+                log::warn!("esperando a la GPU: {e}");
+            }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
