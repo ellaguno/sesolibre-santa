@@ -612,6 +612,10 @@ impl Renderer {
             if self.terrain.loading() == 0 && self.town.loading() == 0 {
                 break;
             }
+            // Entregar lo subido y liberar la memoria de paso: sin esto se
+            // acumularía hasta el primer cuadro dibujado.
+            queue.submit([]);
+            let _ = device.poll(wgpu::PollType::Poll);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
