@@ -31,6 +31,8 @@ pub struct SleighPose {
     pub yaw_rate: f32,
     pub pitch_rate: f32,
     pub speed: f32,
+    /// 1 en vuelo, 0 posado en la nieve.
+    pub air: f32,
 }
 
 pub fn orientation(yaw: f32, pitch: f32, roll: f32) -> Quat {
@@ -159,6 +161,8 @@ impl Team {
         let rel = |p: DVec3| (p - cam).as_vec3();
         let q = s.rotation();
         let effort = (0.55 + s.pitch * 1.2 + (s.speed - 45.0) / 180.0).clamp(0.3, 1.0);
+        // En tierra los renos trotan según la velocidad y se paran al detenerse.
+        let stride = s.air.max((s.speed / 14.0).min(1.0));
 
         // El tiro se curva por delante del trineo siguiendo el giro en curso.
         let bend_yaw = (s.yaw_rate / s.speed.max(10.0)).clamp(-0.035, 0.035);
@@ -187,13 +191,14 @@ impl Team {
                 0.06 * (time * 0.53 + seed * 1.3).sin(),
                 0.10 * (time * 0.37 + seed * 0.7).sin(),
             );
+            let drift = drift * s.air;
             let own = Quat::from_rotation_z(0.035 * (time * 0.6 + seed).sin()) * Quat::from_rotation_y(0.03 * (time * 0.45 + seed * 2.0).sin());
             let scale = 0.95 + 0.1 * seeded(i, 2.0);
             let origin = rel(center) + rot * (Vec3::new(side * 0.74, -0.30 + 0.10 * row as f32, 0.0) + drift);
             let model = Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot * own, origin);
 
-            self.phases[i] = (self.phases[i] + dt * (1.55 + 0.45 * effort) * (0.985 + 0.03 * seeded(i, 3.0))).fract();
-            let skin = self.model.pose(&Gait { phase: self.phases[i], effort, time, seed });
+            self.phases[i] = (self.phases[i] + dt * (1.55 + 0.45 * effort) * (0.25 + 0.75 * stride) * (0.985 + 0.03 * seeded(i, 3.0))).fract();
+            let skin = self.model.pose(&Gait { phase: self.phases[i], effort, stride, time, seed });
             for (b, m) in skin.iter().enumerate() {
                 u.bones[i * BONES + b] = (model * *m).to_cols_array_2d();
             }

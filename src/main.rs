@@ -1,5 +1,9 @@
 mod astro;
+mod autopilot;
 mod camera;
+mod game;
+mod hud;
+mod places;
 mod flight;
 mod geo;
 mod capture;
@@ -47,6 +51,16 @@ pub struct Start {
     pub above_ground: Option<(DVec3, DVec3)>,
     /// Altura sobre el terreno del vuelo de prueba (m).
     pub altitude: f64,
+    /// Rutina con la que arranca el piloto automático.
+    pub routine: Option<autopilot::Routine>,
+    /// Arrancar con el mando manual.
+    pub manual: bool,
+    /// Con --pos y sin rutina, el trineo no se mueve (captura).
+    pub frozen: bool,
+    pub hud: bool,
+    pub menu: bool,
+    /// Destino del mundo al que saltar al arrancar.
+    pub goto: Option<String>,
 }
 
 pub struct Gpu {
@@ -83,6 +97,11 @@ struct Args {
     view: flight::View,
     show_team: bool,
     agl: bool,
+    routine: Option<autopilot::Routine>,
+    manual: bool,
+    hud: Option<bool>,
+    menu: bool,
+    goto: Option<String>,
     alt: f64,
     fur: f32,
     pos: Option<DVec3>,
@@ -99,9 +118,20 @@ fn vec3(s: &str) -> Result<DVec3> {
 
 const HELP: &str = "trineo [opciones]
 
-Sin --capture abre la ventana interactiva:
+Sin --capture abre la ventana. Arranca con el piloto automático, que encadena
+rutinas: reparto, vuelo rasante, sobre las nubes, aterrizaje y viaje.
+  P piloto automático sí/no · N siguiente rutina · M destinos (flechas y Enter)
   A/D o ←/→ girar · W/S o ↑/↓ picar/subir · R/F acelerar/frenar · Shift turbo
-  V cambiar de vista · botón derecho + ratón mirar alrededor · Esc salir
+    (tocar un mando quita el piloto; para aterrizar, bajar despacio hasta la nieve;
+     para despegar, acelerar con R y tirar con S)
+  V cambiar de vista · H letrero · botón derecho + ratón mirar alrededor · Esc salir
+
+Juego:
+  --manual                arranca con el mando manual
+  --routine RUTINA        reparto, rasante, nubes, aterrizaje o viaje
+  --goto LUGAR            salta al arrancar a un destino de la lista (p. ej. Praga)
+  --hud / --no-hud        letrero en pantalla (sí en ventana, no en captura)
+  --menu                  con --capture: muestra la lista de destinos
 
 Mundo:
   --utc AAAA-MM-DDTHH:MM  fecha y hora UTC (por omisión 2026-12-24T21:30, Nochebuena con luna llena)
@@ -117,7 +147,7 @@ Trineo y cámara:
   --view VISTA                asiento (por omisión), detras, lado o frente
   --fov GRADOS                campo de visión vertical (60)
   --no-team                   oculta renos y trineo
-  --alt METROS                altura sobre el terreno del vuelo sin --pos (380)
+  --alt METROS                altura inicial sobre el terreno sin --pos (380)
   --agl                       la Y de --pos y --look es altura sobre el terreno (solo --capture)
 
 Video:
@@ -138,6 +168,11 @@ fn parse_args() -> Result<Args> {
         view: flight::View::Seat,
         show_team: true,
         agl: false,
+        routine: None,
+        manual: false,
+        hud: None,
+        menu: false,
+        goto: None,
         alt: 380.0,
         fur: 0.0,
         pos: None,
@@ -182,6 +217,12 @@ fn parse_args() -> Result<Args> {
             "--view" => a.view = flight::View::parse(&val()?).context("--view espera asiento, detras, lado o frente")?,
             "--no-team" => a.show_team = false,
             "--agl" => a.agl = true,
+            "--routine" => a.routine = Some(autopilot::Autopilot::parse(&val()?).context("--routine espera reparto, rasante, nubes, aterrizaje o viaje")?),
+            "--manual" => a.manual = true,
+            "--hud" => a.hud = Some(true),
+            "--no-hud" => a.hud = Some(false),
+            "--menu" => a.menu = true,
+            "--goto" => a.goto = Some(val()?),
             "--alt" => a.alt = val()?.parse()?,
             "--fur" => a.fur = val()?.parse()?,
             "-h" | "--help" => {
@@ -205,7 +246,15 @@ fn main() -> Result<()> {
     // Con --pos los ojos del pasajero quedan justo ahí, mirando hacia --look.
     let eyes = args.pos.map(|eye| (eye, args.look.unwrap_or(eye + DVec3::new(0.0, 0.0, -1.0))));
     let sleigh = eyes.map(|(eye, look)| flight::sleigh_at(eye, look));
-    let start = Start { sleigh, view: args.view, fov: args.fov.to_radians(), show_team: args.show_team, above_ground: eyes.filter(|_| args.agl), altitude: args.alt };
+    let start = Start { sleigh, view: args.view, fov: args.fov.to_radians(), show_team: args.show_team, above_ground: eyes.filter(|_| args.agl),
+        altitude: args.alt,
+        routine: args.routine,
+        manual: args.manual,
+        frozen: args.capture_dir.is_some(),
+        hud: args.hud.unwrap_or(args.capture_dir.is_none()),
+        menu: args.menu,
+        goto: args.goto,
+    };
     match args.capture_dir {
         Some(dir) => capture::run(&capture::Job {
             dir: &dir,

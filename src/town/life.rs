@@ -121,6 +121,8 @@ pub struct Life {
     targeted: HashSet<(TileKey, u32)>,
     cooldown: f32,
     rng: Rng,
+    /// Falso cuando el trineo va demasiado bajo para repartir.
+    pub dropping: bool,
     /// Regalos que ya entraron por su chimenea.
     pub delivered: u32,
     pub cars: u32,
@@ -199,6 +201,7 @@ impl Life {
             sparks: Vec::new(),
             targeted: HashSet::new(),
             cooldown: 1.0,
+            dropping: true,
             rng: Rng(0x5a17a),
             delivered: 0,
             cars: 0,
@@ -206,6 +209,10 @@ impl Life {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub(super) fn pending(&self, key: TileKey, i: u32) -> bool {
+        !self.targeted.contains(&(key, i))
+    }
+
     pub(super) fn update(&mut self, tiles: &mut HashMap<TileKey, Slot>, active: &[TileKey], queue: &wgpu::Queue, cam: DVec3, sleigh: Option<&SleighPose>, dt: f32, time: f32) {
         let _ = &self.ubuf;
         let mut props: Vec<Prop> = Vec::new();
@@ -291,7 +298,7 @@ impl Life {
         if let Some(s) = sleigh {
             self.cooldown -= dt;
             let forward = s.rotation() * Vec3::NEG_Z;
-            if self.cooldown <= 0.0 && self.gifts.len() < 48 {
+            if self.dropping && self.cooldown <= 0.0 && self.gifts.len() < 48 {
                 self.cooldown = 0.15;
                 let mut best: Option<(f64, TileKey, u32, DVec3)> = None;
                 for key in active {
@@ -365,7 +372,7 @@ impl Life {
         });
         for s in &self.sparks {
             let k = s.life / s.span;
-            light(&mut lights, (s.pos - cam).as_vec3(), s.color, k * (0.6 + 0.4 * (s.life * 37.0).sin()), 0.16);
+            light(&mut lights, (s.pos - cam).as_vec3(), s.color, k * (0.22 + 0.14 * (s.life * 37.0).sin()), 0.08);
         }
 
         props.truncate(MAX_PROPS);

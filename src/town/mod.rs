@@ -46,6 +46,7 @@ struct Tile {
     cars: Vec<life::Car>,
     ends: HashMap<(i32, i32), Vec<(u32, bool)>>,
     chimneys: Vec<Vec3>,
+    blocked: Vec<u8>,
     last_used: u64,
 }
 
@@ -210,6 +211,7 @@ impl Town {
             ends: life::ends(&d.roads),
             roads: d.roads,
             chimneys: d.chimneys,
+            blocked: d.blocked,
             last_used: self.frame,
         };
         if matches!(self.tiles.insert(d.key, Slot::Ready(Box::new(tile))), Some(Slot::Loading)) {
@@ -294,6 +296,34 @@ impl Town {
     /// Mueve coches y regalos. `sleigh` es `None` si no hay trineo a la vista.
     pub fn animate(&mut self, queue: &wgpu::Queue, cam: DVec3, sleigh: Option<&SleighPose>, dt: f32, time: f32) {
         self.life.update(&mut self.tiles, &self.active, queue, cam, sleigh, dt, time);
+    }
+
+    /// ¿Hay un edificio en (x, z)? `None` si esa zona no está cargada al detalle.
+    pub fn built(&self, x: f64, z: f64) -> Option<bool> {
+        self.roof(x, z).map(|h| h > 0.0)
+    }
+
+    /// Altura de lo construido en (x, z) sobre el suelo, en metros.
+    pub fn roof(&self, x: f64, z: f64) -> Option<f32> {
+        let Some(Slot::Ready(t)) = self.tiles.get(&self.proj.tile_at(crate::vector::MAX_ZOOM, x, z)) else { return None };
+        let cell = |v: f64| (((v / t.size as f64 + 0.5) * build::BLOCK as f64) as isize).clamp(0, build::BLOCK as isize - 1) as usize;
+        Some(t.blocked[cell(z - t.origin.z) * build::BLOCK + cell(x - t.origin.x)] as f32 * 2.0)
+    }
+
+    /// Chimenea sin regalo más cercana por debajo de `pos`, para el piloto.
+    pub fn nearest_chimney(&self, pos: DVec3) -> Option<DVec3> {
+        let mut best: Option<(f64, DVec3)> = None;
+        for key in &self.active {
+            let Some(Slot::Ready(tile)) = self.tiles.get(key) else { continue };
+            for (i, c) in tile.chimneys.iter().enumerate() {
+                let world = tile.origin + c.as_dvec3();
+                let d = (world.x - pos.x).hypot(world.z - pos.z);
+                if (90.0..2500.0).contains(&d) && world.y < pos.y - 20.0 && best.is_none_or(|b| d < b.0) && self.life.pending(*key, i as u32) {
+                    best = Some((d, world));
+                }
+            }
+        }
+        best.map(|b| b.1)
     }
 
     fn ready_tiles(&self) -> impl Iterator<Item = &Tile> {

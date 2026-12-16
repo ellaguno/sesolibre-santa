@@ -285,6 +285,8 @@ pub struct Gait {
     pub phase: f32,
     /// 0 = planeo relajado, 1 = galope a fondo.
     pub effort: f32,
+    /// 0 = parado, 1 = zancada completa.
+    pub stride: f32,
     pub time: f32,
     /// Semilla de este reno: desfasa sus gestos de los demás.
     pub seed: f32,
@@ -298,7 +300,7 @@ impl Model {
     pub fn pose(&self, g: &Gait) -> [Mat4; BONES] {
         use std::f32::consts::TAU;
         let mut rot = [Quat::IDENTITY; BONES];
-        let amp = 0.55 + 0.45 * g.effort;
+        let amp = (0.55 + 0.45 * g.effort) * g.stride;
         let hind = (g.phase * TAU).sin();
         let hind_late = (g.phase * TAU - 0.9).sin();
 

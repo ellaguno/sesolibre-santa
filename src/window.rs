@@ -3,7 +3,6 @@
 use std::{collections::HashSet, sync::Arc, time::Instant};
 
 use anyhow::Result;
-use glam::DVec3;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -14,9 +13,9 @@ use winit::{
 };
 
 use crate::{
-    flight::{self, Controls, View},
+    flight::Controls,
+    game::Game,
     renderer::{FrameParams, Renderer},
-    team::SleighPose,
     Gpu, Settings, Start,
 };
 
@@ -34,15 +33,9 @@ struct App {
     start: Start,
     cloud_steps: u32,
     frame: u32,
-    /// Falso hasta conocer la altura del terreno bajo el punto de partida.
-    placed: bool,
     state: Option<State>,
-    sleigh: SleighPose,
-    view: View,
-    /// Giro libre de la cabeza en el asiento (yaw, pitch).
-    look: (f32, f32),
+    game: Game,
     keys: HashSet<KeyCode>,
-    looking: bool,
     last_cursor: Option<(f64, f64)>,
     start_time: Instant,
     last_frame: Instant,
@@ -90,25 +83,20 @@ impl App {
             boost: self.keys.contains(&ShiftLeft),
         };
 
+        let flying = controls.turn != 0.0 || controls.climb != 0.0 || controls.throttle != 0.0;
+        let controls = if self.game.menu.is_some() { Controls::default() } else { controls };
+        if flying && self.game.menu.is_none() {
+            // Tocar un mando le quita el trineo al piloto automático.
+            self.game.auto = false;
+        }
         let Some(st) = self.state.as_mut() else { return };
-        // Al arrancar, colocarse sobre el terreno en cuanto se conoce su altura.
-        let ground = st.renderer.terrain.height_at(self.sleigh.pos.x, self.sleigh.pos.z);
-        if let (false, Some(h)) = (self.placed, ground) {
-            self.placed = true;
-            if self.start.sleigh.is_none() {
-                self.sleigh.pos.y = h as f64 + self.start.altitude;
-            }
-        }
-        flight::update(&mut self.sleigh, &controls, dt, ground);
-        // La cabeza vuelve sola al frente al soltar el ratón.
-        if !self.looking {
-            let back = (-3.0 * dt).exp();
-            self.look = (self.look.0 * back, self.look.1 * back);
-        }
-        let camera = flight::camera(&self.sleigh, self.view, self.look, self.start.fov);
         let time = (now - self.start_time).as_secs_f32();
-        st.renderer.update(&st.gpu.device, &st.gpu.queue, &camera);
-        st.renderer.animate(&st.gpu.queue, &camera, &self.sleigh, dt, time, 1.0);
+        let camera = self.game.step(&st.gpu.device, &st.gpu.queue, &mut st.renderer, &controls, dt, time, false);
+        let sleigh = self.game.flight.pose;
+        st.renderer.animate(&st.gpu.queue, &camera, &sleigh, dt, time, 1.0);
+        let (w, h) = st.renderer.size();
+        let hud = self.game.hud(w, h, &st.renderer);
+        st.renderer.set_hud(&st.gpu.queue, &hud);
 
         self.fps_frames += 1;
         let span = (now - self.fps_since).as_secs_f32();
@@ -118,8 +106,8 @@ impl App {
             st.window.set_title(&format!(
                 "Trineo nocturno — {fps:.0} fps ({:.1} ms) · {:.0} km/h · {} regalos · {tiles} teselas · {trees} árboles · cargando {}",
                 1000.0 / fps,
-                self.sleigh.speed * 3.6,
-                st.renderer.town.life.delivered,
+                sleigh.speed * 3.6,
+                self.game.delivered(&st.renderer),
                 st.renderer.terrain.loading()
             ));
             self.fps_frames = 0;
@@ -141,18 +129,19 @@ impl App {
         };
         let view = tex.texture.create_view(&Default::default());
         let mut encoder = st.gpu.device.create_command_encoder(&Default::default());
-        let sky = self.settings.sky(time);
+        let set = &self.game.settings;
+        let sky = set.sky(time);
         self.frame = self.frame.wrapping_add(1);
         let frame = FrameParams {
             time,
             frame: self.frame,
             sky: &sky,
-            exposure: self.settings.exposure,
-            cloud_cover: self.settings.cloud_cover,
+            exposure: set.exposure,
+            cloud_cover: set.cloud_cover,
             cloud_steps: self.cloud_steps,
-            wind: self.settings.wind * time,
-            moon_scale: self.settings.moon_scale,
-            cloud_layer: (self.settings.cloud_base, self.settings.cloud_base + 1400.0),
+            wind: set.wind * time,
+            moon_scale: set.moon_scale,
+            cloud_layer: (set.cloud_base, set.cloud_base + 1400.0),
         };
         st.renderer.render(&st.gpu.queue, &mut encoder, &view, &camera, &frame);
         st.gpu.queue.submit([encoder.finish()]);
@@ -194,9 +183,20 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if event.state == ElementState::Pressed {
-                        match code {
-                            KeyCode::Escape => event_loop.exit(),
-                            KeyCode::KeyV if !event.repeat => self.view = self.view.next(),
+                        let g = &mut self.game;
+                        match (code, g.menu.is_some()) {
+                            (KeyCode::Escape | KeyCode::KeyM | KeyCode::Tab, true) => g.menu = None,
+                            (KeyCode::ArrowUp | KeyCode::KeyW, true) => g.menu_move(-1),
+                            (KeyCode::ArrowDown | KeyCode::KeyS, true) => g.menu_move(1),
+                            (KeyCode::ArrowLeft | KeyCode::KeyA, true) => g.menu_move(-12),
+                            (KeyCode::ArrowRight | KeyCode::KeyD, true) => g.menu_move(12),
+                            (KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space, true) => g.menu_accept(),
+                            (KeyCode::Escape, false) => event_loop.exit(),
+                            (KeyCode::KeyM | KeyCode::Tab, false) if !event.repeat => g.open_menu(),
+                            (KeyCode::KeyV, false) if !event.repeat => g.view = g.view.next(),
+                            (KeyCode::KeyP, false) if !event.repeat => g.auto = !g.auto,
+                            (KeyCode::KeyN, false) if !event.repeat => g.next_routine(),
+                            (KeyCode::KeyH, false) if !event.repeat => g.show_hud = !g.show_hud,
                             _ => {}
                         }
                         self.keys.insert(code);
@@ -207,17 +207,17 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(false) => {
                 self.keys.clear();
-                self.looking = false;
+                self.game.looking = false;
             }
             WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => {
-                self.looking = state == ElementState::Pressed;
+                self.game.looking = state == ElementState::Pressed;
                 self.last_cursor = None;
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if self.looking {
+                if self.game.looking {
                     if let Some((lx, ly)) = self.last_cursor {
-                        self.look.0 = (self.look.0 + (position.x - lx) as f32 * 0.003).clamp(-2.6, 2.6);
-                        self.look.1 = (self.look.1 - (position.y - ly) as f32 * 0.003).clamp(-1.2, 1.2);
+                        self.game.head.0 = (self.game.head.0 + (position.x - lx) as f32 * 0.003).clamp(-2.6, 2.6);
+                        self.game.head.1 = (self.game.head.1 - (position.y - ly) as f32 * 0.003).clamp(-1.2, 1.2);
                     }
                     self.last_cursor = Some((position.x, position.y));
                 }
@@ -234,19 +234,19 @@ pub fn run(settings: Settings, start: Start, cloud_steps: u32) -> Result<()> {
         event_loop.owned_display_handle(),
     )));
     let now = Instant::now();
+    let mut game = Game::new(settings.clone(), &start);
+    if let Some(name) = &start.goto {
+        anyhow::ensure!(game.jump_to(name), "destino desconocido: {name}");
+    }
     let mut app = App {
         instance,
         settings,
         cloud_steps,
         frame: 0,
-        placed: false,
         state: None,
-        sleigh: start.sleigh.unwrap_or_else(|| flight::start(DVec3::new(0.0, 1500.0, 0.0), 1.22, 0.0)),
-        view: start.view,
+        game,
         start,
-        look: (0.0, 0.0),
         keys: HashSet::new(),
-        looking: false,
         last_cursor: None,
         start_time: now,
         last_frame: now,

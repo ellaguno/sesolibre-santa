@@ -75,6 +75,8 @@ pub struct RoadPath {
 
 /// Estado de un semáforo: 0 verde, 1 ámbar, 2 rojo. El shader de luces usa
 /// la misma fórmula.
+pub const BLOCK: usize = 128;
+
 pub fn signal_state(time: f32, phase: u8) -> u8 {
     let t = (time / 40.0 + phase as f32 / 256.0).fract();
     if t < 0.42 {
@@ -97,6 +99,8 @@ pub struct TownData {
     pub lights: Vec<Light>,
     pub smoke: Vec<Puff>,
     pub buildings: u32,
+    /// Rejilla BLOCK×BLOCK: altura de lo construido en unidades de 2 m, 0 = libre.
+    pub blocked: Vec<u8>,
     pub roads: Vec<RoadPath>,
     /// Bocas de chimenea (relativas al centro de la tesela).
     pub chimneys: Vec<Vec3>,
@@ -714,6 +718,7 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
     const CELLS: usize = 48;
     let mut density = vec![0u16; CELLS * CELLS];
     let cell_of = |p: Vec2| (((p.x / size + 0.5) * CELLS as f32) as isize, ((p.y / size + 0.5) * CELLS as f32) as isize);
+    let mut blocked = vec![0u8; BLOCK * BLOCK];
     let mut buildings = 0;
     if let Some(l) = layer("building") {
         for f in l.features.iter().filter(|f| f.kind == Kind::Polygon) {
@@ -757,6 +762,13 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
                 let height = l.number(f, "render_height").map_or(guess, |h| h as f32).clamp(3.0, 120.0);
                 let (cx, cy) = cell_of(centroid);
                 density[(cy.clamp(0, CELLS as isize - 1) as usize) * CELLS + cx.clamp(0, CELLS as isize - 1) as usize] += 1;
+                let (lo, hi) = ring.iter().fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+                let cell = |v: f32| (((v / size + 0.5) * BLOCK as f32) as isize).clamp(0, BLOCK as isize - 1) as usize;
+                for y in cell(lo.y - 6.0)..=cell(hi.y + 6.0) {
+                    for x in cell(lo.x - 6.0)..=cell(hi.x + 6.0) {
+                        blocked[y * BLOCK + x] = blocked[y * BLOCK + x].max((height / 2.0).ceil().clamp(1.0, 255.0) as u8);
+                    }
+                }
                 building(&mut c, &ring, height, seed);
                 buildings += 1;
             }
@@ -831,6 +843,14 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
                         let lit = (rng.next() < 0.34).then(|| rng.next());
                         if full || lit.is_some() {
                             let tall = rng.range(5.0, 11.0);
+{
+    let cell = |v: f32| (((v / size + 0.5) * BLOCK as f32) as isize).clamp(0, BLOCK as isize - 1) as usize;
+    for y in cell(p.y - 9.0)..=cell(p.y + 9.0) {
+        for x in cell(p.x - 9.0)..=cell(p.x + 9.0) {
+            blocked[y * BLOCK + x] = 1;
+        }
+    }
+}
                             park_tree(&mut c, p, tall, lit, &mut rng);
                         }
                     }
@@ -841,10 +861,18 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
         }
         if let Some((extent, center)) = best.filter(|b| b.0 > 1500.0) {
             let mut rng = Rng(world_seed(center));
+{
+    let cell = |v: f32| (((v / size + 0.5) * BLOCK as f32) as isize).clamp(0, BLOCK as isize - 1) as usize;
+    for y in cell(center.y - 9.0)..=cell(center.y + 9.0) {
+        for x in cell(center.x - 9.0)..=cell(center.x + 9.0) {
+            blocked[y * BLOCK + x] = 1;
+        }
+    }
+}
             park_tree(&mut c, center, (12.0 + extent.sqrt() * 0.05).min(22.0), Some(0.2), &mut rng);
         }
     }
 
     let (min_h, max_h) = if c.min_h > c.max_h { (0.0, 0.0) } else { (c.min_h, c.max_h) };
-    TownData { key, origin, size, min_h, max_h, verts: c.mesh.verts, indices: c.mesh.idx, lights: c.lights, smoke: c.smoke, buildings, roads, chimneys: c.chimneys }
+    TownData { key, origin, size, min_h, max_h, verts: c.mesh.verts, indices: c.mesh.idx, lights: c.lights, smoke: c.smoke, buildings, blocked, roads, chimneys: c.chimneys }
 }

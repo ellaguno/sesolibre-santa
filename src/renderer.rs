@@ -90,10 +90,16 @@ pub struct Renderer {
     targets: Targets,
     stars_buf: wgpu::Buffer,
     star_count: u32,
+    scene_layout: wgpu::BindGroupLayout,
+    hud_pipeline: wgpu::RenderPipeline,
+    hud_buf: wgpu::Buffer,
+    hud_count: u32,
     pub terrain: Terrain,
     pub team: Team,
     pub town: Town,
 }
+
+const HUD_MAX: usize = 120_000;
 
 // ------------------------------------------------------------------ ayudas
 
@@ -467,6 +473,22 @@ impl Renderer {
             contents: star_bytes,
             usage: wgpu::BufferUsages::VERTEX,
         });
+        let m_hud = shader(device, "hud", include_str!("shaders/hud.wgsl"), false);
+        let hud_pipeline = pipeline(device, PipeSpec {
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: 24,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
+            })],
+            ..fullscreen("hud", &[], &m_hud, out_format)
+        });
+        let hud_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("letrero"),
+            size: (HUD_MAX * 24) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let terrain = Terrain::new(device, &scene_layout, lat, lon);
         let team = Team::new(device, &scene_layout);
         let town = Town::new(device, &scene_layout, lat, lon);
@@ -495,6 +517,10 @@ impl Renderer {
             targets,
             stars_buf,
             star_count: (star_bytes.len() / 28) as u32,
+            scene_layout,
+            hud_pipeline,
+            hud_buf,
+            hud_count: 0,
             terrain,
             team,
             town,
@@ -549,6 +575,25 @@ impl Renderer {
                 device, &self.layouts, &self.clamp_samp, &self.noise_base, &self.noise_detail, width, height,
             );
         }
+    }
+
+    /// Cambia el origen del mundo: terreno y poblaciones empiezan de cero allí.
+    pub fn relocate(&mut self, device: &wgpu::Device, lat: f64, lon: f64) {
+        self.terrain = Terrain::new(device, &self.scene_layout, lat, lon);
+        self.town = Town::new(device, &self.scene_layout, lat, lon);
+    }
+
+    /// Geometría del letrero para el próximo cuadro.
+    pub fn set_hud(&mut self, queue: &wgpu::Queue, verts: &[crate::hud::HudVertex]) {
+        let verts = &verts[..verts.len().min(HUD_MAX)];
+        self.hud_count = verts.len() as u32;
+        if !verts.is_empty() {
+            queue.write_buffer(&self.hud_buf, 0, bytemuck::cast_slice(verts));
+        }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
     }
 
     /// Avanza la animación del tiro. `fur_quality` escala las capas de pelo.
@@ -651,6 +696,11 @@ impl Renderer {
             pass.set_bind_group(1, &t.post_bind, &[]);
             pass.set_pipeline(&self.post_pipeline);
             pass.draw(0..3, 0..1);
+            if self.hud_count > 0 {
+                pass.set_pipeline(&self.hud_pipeline);
+                pass.set_vertex_buffer(0, self.hud_buf.slice(..));
+                pass.draw(0..self.hud_count, 0..1);
+            }
         }
     }
 }

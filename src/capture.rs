@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 
 use crate::{
     flight::{self, Controls},
+    game::Game,
     renderer::{FrameParams, Renderer},
     Settings, Start,
 };
@@ -60,48 +61,41 @@ pub fn run(job: &Job) -> Result<()> {
         mapped_at_creation: false,
     });
 
-    // Con --pos el trineo se queda en su sitio (los renos siguen galopando);
-    // sin él, vuela un recorrido de prueba con curvas suaves.
-    let scripted = job.start.sleigh.is_none();
-    let mut sleigh = job.start.sleigh.unwrap_or_else(|| flight::start(glam::DVec3::new(0.0, 1500.0, 0.0), 1.22, 0.0));
+    // Con --pos y sin rutina el trineo se queda en su sitio (los renos siguen
+    // galopando); si no, vuela el piloto automático.
+    let mut start_pose = job.start.sleigh;
     if let Some((mut eye, mut look)) = job.start.above_ground {
         // Cargar la zona para conocer el relieve y recolocar sobre él.
         eye.y += 2000.0;
         renderer.settle(&gpu.device, &gpu.queue, &flight::camera(&flight::sleigh_at(eye, look), job.start.view, (0.0, 0.0), job.start.fov));
         eye.y += renderer.terrain.height_at(eye.x, eye.z).unwrap_or(0.0) as f64 - 2000.0;
         look.y += renderer.terrain.height_at(look.x, look.z).unwrap_or(0.0) as f64;
-        sleigh = flight::sleigh_at(eye, look);
+        start_pose = Some(flight::sleigh_at(eye, look));
+    }
+    let mut game = Game::new(set.clone(), &Start { sleigh: start_pose, goto: None, ..*job.start });
+    if let Some(name) = &job.start.goto {
+        anyhow::ensure!(game.jump_to(name), "destino desconocido: {name}");
     }
     let dt = 1.0 / fps as f32;
     let mut pixels = vec![0u8; (row * height) as usize];
     let started = std::time::Instant::now();
+    let mut last_label = "";
     for i in 0..frames {
         let time = i as f32 * dt;
-        if scripted {
-            if i == 0 {
-                // Primero cargar el terreno de la zona para conocer su altura.
-                renderer.settle(&gpu.device, &gpu.queue, &flight::camera(&sleigh, job.start.view, (0.0, 0.0), job.start.fov));
-                sleigh.pos.y = renderer.terrain.height_at(sleigh.pos.x, sleigh.pos.z).unwrap_or(600.0) as f64 + job.start.altitude;
-            }
-            let (from, yaw) = (sleigh.pos, sleigh.yaw);
-            let terrain = &renderer.terrain;
-            let ground = |d: f32| {
-                let p = from + glam::DVec3::new(yaw.sin() as f64, 0.0, -yaw.cos() as f64) * d as f64;
-                terrain.height_at(p.x, p.z)
-            };
-            // Mantener unos 380 m sobre el terreno que viene por delante.
-            let ahead = [0.0, 500.0, 1200.0].into_iter().filter_map(ground).fold(0.0f32, f32::max);
-            let want = ahead as f64 + job.start.altitude;
-            let controls = Controls {
-                turn: 0.55 * (time * 0.33).sin(),
-                climb: (((want - sleigh.pos.y) / 220.0) as f32 - sleigh.pitch * 2.5).clamp(-1.0, 1.0),
-                ..Default::default()
-            };
-            flight::update(&mut sleigh, &controls, dt, ground(0.0));
+        let camera = game.step(&gpu.device, &gpu.queue, &mut renderer, &Controls::default(), dt, time, true);
+        if !game.frozen && game.pilot.label() != last_label {
+            last_label = game.pilot.label();
+            let p = game.flight.pose;
+            log::info!("t={time:.1}s {last_label}: altitud {:.0} m, suelo {:.0} m, {:.0} km/h", p.pos.y, game.flight.agl.unwrap_or(-1.0), p.speed * 3.6);
         }
-        let camera = flight::camera(&sleigh, job.start.view, (0.0, 0.0), job.start.fov);
-        renderer.settle(&gpu.device, &gpu.queue, &camera);
+        if job.start.menu {
+            game.open_menu();
+        }
+        let sleigh = game.flight.pose;
+        let set = &game.settings;
         renderer.animate(&gpu.queue, &camera, &sleigh, dt, time, job.fur_quality);
+        let hud = game.hud(width, height, &renderer);
+        renderer.set_hud(&gpu.queue, &hud);
 
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let sky = set.sky(time);
@@ -155,7 +149,7 @@ pub fn run(job: &Job) -> Result<()> {
     }
     let (tiles, trees) = renderer.terrain.stats();
     let (towns, buildings, lights) = renderer.town.stats();
-    log::info!("último cuadro: {tiles} teselas, {trees} árboles; poblaciones: {towns} teselas, {buildings} edificios, {lights} luces, {} coches, {} regalos entregados", renderer.town.life.cars, renderer.town.life.delivered);
+    log::info!("último cuadro: {tiles} teselas, {trees} árboles; poblaciones: {towns} teselas, {buildings} edificios, {lights} luces, {} coches, {} regalos entregados", renderer.town.life.cars, game.delivered(&renderer));
     if job.bench {
         println!(
             "{:.2} ms por cuadro ({width}x{height}, {} pasos de nube, incluye lectura a CPU)",

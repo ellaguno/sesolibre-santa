@@ -38,6 +38,8 @@ struct Tile {
     origin: DVec3,
     size: f32,
     heights: Vec<f32>,
+    /// 1 donde hay bosque o agua.
+    cover: Vec<u8>,
     min_h: f32,
     max_h: f32,
     vbuf: wgpu::Buffer,
@@ -234,6 +236,17 @@ impl Terrain {
         None
     }
 
+    /// ¿Hay bosque o agua en (x, z)? `None` si la zona aún no llegó.
+    pub fn covered(&self, x: f64, z: f64) -> Option<bool> {
+        for zoom in (ROOT_ZOOM..=MAX_ZOOM).rev() {
+            if let Some(Slot::Ready(t)) = self.tiles.get(&self.proj.tile_at(zoom, x, z)) {
+                let px = |v: f64| (((v / t.size as f64 + 0.5) * TEX as f64) as isize).clamp(0, TEX as isize - 1) as usize;
+                return Some(t.cover[px(z - t.origin.z) * TEX + px(x - t.origin.x)] != 0);
+            }
+        }
+        None
+    }
+
     fn request(&mut self, key: TileKey) {
         if !self.tiles.contains_key(&key) {
             self.tiles.insert(key, Slot::Loading);
@@ -278,6 +291,7 @@ impl Terrain {
         let tile = Tile {
             origin: d.origin,
             size: d.size,
+            cover: d.texture.chunks_exact(4).map(|p| (p[2] > 50 || p[3] == 0) as u8).collect(),
             heights: d.heights,
             min_h: d.min_h,
             max_h: d.max_h,
