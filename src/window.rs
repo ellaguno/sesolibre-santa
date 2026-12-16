@@ -35,6 +35,7 @@ struct App {
     frame: u32,
     state: Option<State>,
     game: Game,
+    sound: Option<crate::audio::output::Output>,
     keys: HashSet<KeyCode>,
     last_cursor: Option<(f64, f64)>,
     start_time: Instant,
@@ -94,6 +95,11 @@ impl App {
         let camera = self.game.step(&st.gpu.device, &st.gpu.queue, &mut st.renderer, &controls, dt, time, false);
         let sleigh = self.game.flight.pose;
         st.renderer.animate(&st.gpu.queue, &camera, &sleigh, dt, time, 1.0);
+        if let Some(out) = &self.sound {
+            if let Ok(mut s) = out.shared.lock() {
+                s.scene = self.game.scene(&st.renderer);
+            }
+        }
         let (w, h) = st.renderer.size();
         let hud = self.game.hud(w, h, &st.renderer);
         st.renderer.set_hud(&st.gpu.queue, &hud);
@@ -238,6 +244,11 @@ pub fn run(settings: Settings, start: Start, cloud_steps: u32) -> Result<()> {
     if let Some(name) = &start.goto {
         anyhow::ensure!(game.jump_to(name), "destino desconocido: {name}");
     }
+    let sound = if start.audio {
+        crate::audio::output::Output::start(start.song, start.music, start.volume).map_err(|e| log::warn!("sin sonido: {e:#}")).ok()
+    } else {
+        None
+    };
     let mut app = App {
         instance,
         settings,
@@ -245,6 +256,7 @@ pub fn run(settings: Settings, start: Start, cloud_steps: u32) -> Result<()> {
         frame: 0,
         state: None,
         game,
+        sound,
         start,
         keys: HashSet::new(),
         last_cursor: None,

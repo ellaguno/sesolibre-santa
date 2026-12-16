@@ -80,6 +80,13 @@ pub fn run(job: &Job) -> Result<()> {
     let mut pixels = vec![0u8; (row * height) as usize];
     let started = std::time::Instant::now();
     let mut last_label = "";
+    const AUDIO_RATE: u32 = 48_000;
+    let mut engine = if job.start.audio && !job.bench { Some(crate::audio::Engine::new(AUDIO_RATE as f32, job.start.song)?) } else { None };
+    if let Some(e) = engine.as_mut() {
+        e.music = job.start.music;
+        e.volume = job.start.volume;
+    }
+    let mut sound: Vec<f32> = Vec::new();
     for i in 0..frames {
         let time = i as f32 * dt;
         let camera = game.step(&gpu.device, &gpu.queue, &mut renderer, &Controls::default(), dt, time, true);
@@ -94,6 +101,13 @@ pub fn run(job: &Job) -> Result<()> {
         let sleigh = game.flight.pose;
         let set = &game.settings;
         renderer.animate(&gpu.queue, &camera, &sleigh, dt, time, job.fur_quality);
+        if let Some(e) = engine.as_mut() {
+            // Las muestras de audio que corresponden exactamente a este cuadro.
+            let upto = ((i as u64 + 1) * AUDIO_RATE as u64 / fps as u64) as usize * 2;
+            let from = sound.len();
+            sound.resize(upto, 0.0);
+            e.render(&mut sound[from..], &game.scene(&renderer));
+        }
         let hud = game.hud(width, height, &renderer);
         renderer.set_hud(&gpu.queue, &hud);
 
@@ -156,6 +170,11 @@ pub fn run(job: &Job) -> Result<()> {
             started.elapsed().as_secs_f64() * 1000.0 / frames as f64,
             job.cloud_steps
         );
+        return Ok(());
+    }
+    if engine.is_some() {
+        crate::audio::write_wav(&Path::new(dir).join("audio.wav"), AUDIO_RATE, &sound)?;
+        println!("{frames} cuadros y audio.wav en {dir}. Para unirlos:\n  ffmpeg -framerate {fps} -i {dir}/cuadro_%05d.png -i {dir}/audio.wav -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest salida.mp4");
         return Ok(());
     }
     println!("{frames} cuadros en {dir}. Para unirlos:\n  ffmpeg -framerate {fps} -i {dir}/cuadro_%05d.png -c:v libx264 -crf 16 -pix_fmt yuv420p salida.mp4");

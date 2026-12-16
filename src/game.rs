@@ -245,6 +245,12 @@ impl Game {
         camera
     }
 
+    /// Estado del juego que oye el sonido.
+    pub fn scene(&self, renderer: &Renderer) -> crate::audio::Scene {
+        let p = &self.flight.pose;
+        crate::audio::Scene { speed: if self.frozen { 45.0 } else { p.speed }, air: p.air, delivered: self.delivered(renderer) }
+    }
+
     // -------------------------------------------------------------- letrero
 
     pub fn hud(&self, w: u32, h: u32, renderer: &Renderer) -> Vec<HudVertex> {

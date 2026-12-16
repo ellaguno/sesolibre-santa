@@ -1,4 +1,5 @@
 mod astro;
+mod audio;
 mod autopilot;
 mod camera;
 mod game;
@@ -59,6 +60,11 @@ pub struct Start {
     pub frozen: bool,
     pub hud: bool,
     pub menu: bool,
+    pub audio: bool,
+    pub music: bool,
+    pub volume: f32,
+    /// Villancico con el que empieza la música.
+    pub song: usize,
     /// Destino del mundo al que saltar al arrancar.
     pub goto: Option<String>,
 }
@@ -102,6 +108,11 @@ struct Args {
     hud: Option<bool>,
     menu: bool,
     goto: Option<String>,
+    audio: bool,
+    music: bool,
+    volume: f32,
+    song: usize,
+    melody: Option<String>,
     alt: f64,
     fur: f32,
     pos: Option<DVec3>,
@@ -132,6 +143,15 @@ Juego:
   --goto LUGAR            salta al arrancar a un destino de la lista (p. ej. Praga)
   --hud / --no-hud        letrero en pantalla (sí en ventana, no en captura)
   --menu                  con --capture: muestra la lista de destinos
+
+Sonido (villancicos arreglados con un sintetizador propio; con --capture se
+escribe DIR/audio.wav):
+  --song N                villancico inicial: 1 Adeste fideles, 2 Jingle Bells, 3 Noche de paz,
+                          4 Deck the Halls, 5 We Wish You a Merry Christmas, 6 Joy to the World
+  --no-music              solo viento, cascabeles y avisos de regalo
+  --volume 0..2           volumen general (1)
+  --no-audio              sin sonido
+  --melody ARCHIVO.wav    escribe solo la melodía de --song y sale (para revisar notas)
 
 Mundo:
   --utc AAAA-MM-DDTHH:MM  fecha y hora UTC (por omisión 2026-12-24T21:30, Nochebuena con luna llena)
@@ -173,6 +193,11 @@ fn parse_args() -> Result<Args> {
         hud: None,
         menu: false,
         goto: None,
+        audio: true,
+        music: true,
+        volume: 1.0,
+        song: 0,
+        melody: None,
         alt: 380.0,
         fur: 0.0,
         pos: None,
@@ -223,6 +248,11 @@ fn parse_args() -> Result<Args> {
             "--no-hud" => a.hud = Some(false),
             "--menu" => a.menu = true,
             "--goto" => a.goto = Some(val()?),
+            "--no-audio" => a.audio = false,
+            "--no-music" => a.music = false,
+            "--volume" => a.volume = val()?.parse::<f32>()?.clamp(0.0, 2.0),
+            "--song" => a.song = val()?.parse::<usize>()?.saturating_sub(1),
+            "--melody" => a.melody = Some(val()?),
             "--alt" => a.alt = val()?.parse()?,
             "--fur" => a.fur = val()?.parse()?,
             "-h" | "--help" => {
@@ -254,7 +284,19 @@ fn main() -> Result<()> {
         hud: args.hud.unwrap_or(args.capture_dir.is_none()),
         menu: args.menu,
         goto: args.goto,
+        audio: args.audio,
+        music: args.music,
+        volume: args.volume,
+        song: args.song,
     };
+    if let Some(path) = &args.melody {
+        let (samples, line) = audio::Engine::render_melody(48_000.0, args.song)?;
+        audio::write_wav(std::path::Path::new(path), 48_000, &samples)?;
+        for (t, d, n) in line {
+            println!("{t:.3} {d:.3} {n}");
+        }
+        return Ok(());
+    }
     match args.capture_dir {
         Some(dir) => capture::run(&capture::Job {
             dir: &dir,
