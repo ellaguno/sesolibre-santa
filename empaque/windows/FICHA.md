@@ -49,6 +49,7 @@ Take off from the North Pole village, pick a city, or let the autopilot do the f
 
 ## Datos del formulario
 
+- Precio: gratuita, también en la tienda de Apple.
 - Categoría: juegos, simulación.
 - Necesita internet para bajar mapas; los guarda en el equipo. No pide cuenta,
   no tiene compras ni anuncios, ni recoge datos de quien juega. Los servidores
