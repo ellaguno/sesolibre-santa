@@ -4,12 +4,15 @@
 //! Todo queda relativo al centro de la tesela. Las teselas "completas"
 //! (nivel 14) llevan geometría; las lejanas (nivel 13) solo puntos de luz.
 
+#[path = "pole.rs"]
+mod pole;
+
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Vec2, Vec3};
 
 use crate::{
-    geo::{Projection, TileKey},
-    terrain::build::HeightField,
+    geo::{Projection, TileKey, World},
+    terrain::build::{HeightField, VILLAGE},
     vector::{self, Kind},
 };
 
@@ -19,6 +22,8 @@ pub const ROAD: u8 = 2;
 pub const SOLID: u8 = 3;
 pub const FOLIAGE: u8 = 4;
 pub const SIGN: u8 = 5;
+/// Superficies de la aldea del Polo: rayas de bastón, vidrio de color, hielo.
+pub const MAGIC: u8 = 6;
 
 pub const LAMP: u8 = 0;
 pub const WINDOW: u8 = 1;
@@ -88,6 +93,56 @@ pub fn signal_state(time: f32, phase: u8) -> u8 {
     }
 }
 
+/// Triángulos de los tejados en una rejilla, para posarse o chocar con ellos.
+#[derive(Default)]
+pub struct Roofs {
+    tris: Vec<[Vec3; 3]>,
+    /// Por celda, índices de los triángulos que la tocan.
+    cells: Vec<Vec<u32>>,
+    size: f32,
+}
+
+const ROOF_CELLS: usize = 64;
+
+impl Roofs {
+    fn new(tris: Vec<[Vec3; 3]>, size: f32) -> Self {
+        let mut me = Self { cells: vec![Vec::new(); ROOF_CELLS * ROOF_CELLS], tris, size };
+        for (i, t) in me.tris.iter().enumerate() {
+            let lo = t[0].min(t[1]).min(t[2]);
+            let hi = t[0].max(t[1]).max(t[2]);
+            for y in me.cell(lo.z)..=me.cell(hi.z) {
+                for x in me.cell(lo.x)..=me.cell(hi.x) {
+                    me.cells[y * ROOF_CELLS + x].push(i as u32);
+                }
+            }
+        }
+        me
+    }
+
+    fn cell(&self, v: f32) -> usize {
+        (((v / self.size + 0.5) * ROOF_CELLS as f32) as isize).clamp(0, ROOF_CELLS as isize - 1) as usize
+    }
+
+    /// Altura del tejado más alto sobre un punto local.
+    pub fn at(&self, x: f32, z: f32) -> Option<f32> {
+        let mut best: Option<f32> = None;
+        for &i in self.cells.get(self.cell(z) * ROOF_CELLS + self.cell(x))? {
+            let [a, b, c] = self.tris[i as usize];
+            let det = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+            if det.abs() < 1e-6 {
+                continue;
+            }
+            let u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / det;
+            let v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / det;
+            if u >= -1e-3 && v >= -1e-3 && u + v <= 1.001 {
+                let y = a.y * u + b.y * v + c.y * (1.0 - u - v);
+                best = Some(best.map_or(y, |b| b.max(y)));
+            }
+        }
+        best
+    }
+}
+
 pub struct TownData {
     pub key: TileKey,
     pub origin: DVec3,
@@ -104,6 +159,7 @@ pub struct TownData {
     pub roads: Vec<RoadPath>,
     /// Bocas de chimenea (relativas al centro de la tesela).
     pub chimneys: Vec<Vec3>,
+    pub roofs: Roofs,
 }
 
 pub(super) fn mix(mut h: u32) -> u32 {
@@ -157,6 +213,15 @@ impl Mesh {
         }
         for i in 1..pts.len() as u32 - 1 {
             self.idx.extend([first, first + i, first + i + 1]);
+        }
+    }
+
+    /// Muro vertical con `bays` vanos de ventana; negativo si lleva la puerta.
+    fn wall(&mut self, pts: &[(Vec3, Vec2)], n: Vec3, bays: i32, color: [u8; 4], seed: [u8; 4]) {
+        let first = self.verts.len();
+        self.fan(pts, n, color, seed);
+        for v in &mut self.verts[first..] {
+            v.normal[3] = bays.clamp(-127, 127) as i8;
         }
     }
 
@@ -260,7 +325,12 @@ struct Ctx<'a> {
     lights: Vec<Light>,
     smoke: Vec<Puff>,
     chimneys: Vec<Vec3>,
+    roofs: Vec<[Vec3; 3]>,
     full: bool,
+    /// Cajas de adorno que aún caben en la tesela (memoria de la GPU).
+    spare: i32,
+    /// Lugar frío: casas de madera y contraventanas.
+    alpine: bool,
     min_h: f32,
     max_h: f32,
 }
@@ -291,6 +361,10 @@ const WALLS: [Vec3; 8] = [
     Vec3::new(0.74, 0.72, 0.68),
     Vec3::new(0.40, 0.28, 0.20),
 ];
+const BRICKS: [Vec3; 4] = [Vec3::new(0.34, 0.13, 0.08), Vec3::new(0.27, 0.11, 0.08), Vec3::new(0.42, 0.28, 0.17), Vec3::new(0.30, 0.17, 0.12)];
+/// Ancho de vano y alto de piso de cada estilo (los mismos que en town.wgsl).
+const BAY: [f32; 8] = [3.0, 2.8, 3.6, 2.4, 2.5, 3.8, 3.2, 1.6];
+const STOREY: [f32; 8] = [2.8, 2.7, 2.9, 3.6, 3.3, 2.9, 3.5, 3.6];
 const ROOFS: [Vec3; 4] = [Vec3::new(0.22, 0.07, 0.05), Vec3::new(0.10, 0.10, 0.11), Vec3::new(0.16, 0.09, 0.06), Vec3::new(0.07, 0.07, 0.08)];
 const BULBS: [Vec3; 5] = [Vec3::new(1.0, 0.12, 0.08), Vec3::new(0.15, 1.0, 0.2), Vec3::new(0.15, 0.35, 1.0), Vec3::new(1.0, 0.75, 0.1), Vec3::new(1.0, 0.25, 0.8)];
 const WARM: Vec3 = Vec3::new(1.0, 0.62, 0.30);
@@ -310,8 +384,26 @@ fn building(c: &mut Ctx, ring: &[Vec2], height: f32, seed: u32) {
     let small = footprint < 420.0 && height < 14.0;
     let festive = small && rng.next() < 0.34;
     let scheme = rng.next();
-    let tag = [(seed >> 8) as u8, (seed >> 16) as u8, festive as u8 | (dark as u8) << 1 | ((scheme * 3.99) as u8) << 2, (height * 2.0).min(255.0) as u8];
-    let wall_col = rgb(WALLS[(rng.next() * 7.99) as usize] * rng.range(0.75, 1.1), WALL);
+    // Estilo de fachada: decide ventanas, materiales y adornos en el shader.
+    let pick = rng.next();
+    let style: usize = if small {
+        if c.alpine && pick < 0.35 { 1 } else if pick < 0.7 { 0 } else { 2 }
+    } else if height < 32.0 {
+        if pick < 0.55 { 3 } else if pick < 0.72 { 4 } else if pick < 0.94 { 5 } else { 6 }
+    } else if pick < 0.3 && height < 60.0 {
+        5
+    } else if pick < 0.65 {
+        6
+    } else {
+        7
+    };
+    let tag = [(seed >> 8) as u8, (seed >> 16) as u8, festive as u8 | (dark as u8) << 1 | ((scheme * 3.99) as u8) << 2 | (style as u8) << 4, (height * 2.0).min(255.0) as u8];
+    let base_wall = match style {
+        4 => BRICKS[(rng.next() * 3.99) as usize],
+        6 | 7 => Vec3::splat(rng.range(0.10, 0.34)),
+        _ => WALLS[(rng.next() * 7.99) as usize],
+    };
+    let wall_col = rgb(base_wall * rng.range(0.75, 1.1), WALL);
     let roof_col = rgb(ROOFS[(rng.next() * 3.99) as usize], ROOF);
 
     // Luces que se ven de lejos: ventanas encendidas y guirnaldas del alero.
@@ -323,8 +415,8 @@ fn building(c: &mut Ctx, ring: &[Vec2], height: f32, seed: u32) {
             let d = (b - a).normalize_or_zero();
             let p = a.lerp(b, rng.range(0.15, 0.85)) + Vec2::new(d.y, -d.x) * 0.25;
             let y = floor + 1.6 + 3.0 * (rng.next() * (height / 3.0).floor().max(1.0)).floor();
-            let tint = WARM.lerp(Vec3::new(1.0, 0.85, 0.65), rng.next());
-            c.light(Vec3::new(p.x, y.min(eave - 0.8), p.y), tint, rng.range(0.35, 0.8), WINDOW, 0.6, rng.next());
+            let tint = if rng.next() < 0.12 { Vec3::new(0.75, 0.85, 1.0) } else { WARM.lerp(Vec3::new(1.0, 0.85, 0.65), rng.next()) };
+            c.light(Vec3::new(p.x, y.min(eave - 0.8), p.y), tint, 0.15 + 0.7 * rng.next().powi(2), WINDOW, 0.6, rng.next());
         }
     }
     if festive {
@@ -333,11 +425,11 @@ fn building(c: &mut Ctx, ring: &[Vec2], height: f32, seed: u32) {
         for i in 0..n {
             let (a, b) = (ring[i], ring[(i + 1) % n]);
             let len = a.distance(b);
-            let out = Vec2::new((b - a).y, -(b - a).x).normalize_or_zero() * 0.2;
+            let out = Vec2::new((b - a).y, -(b - a).x).normalize_or_zero() * 0.48;
             while along < len {
                 let p = a.lerp(b, along / len) + out;
                 let color = if scheme < 0.45 { Vec3::new(1.0, 0.72, 0.38) } else if scheme < 0.85 { BULBS[(rng.next() * 4.99) as usize] } else { Vec3::new(0.6, 0.8, 1.0) };
-                c.light(Vec3::new(p.x, eave - 0.1, p.y), color, if c.full { 0.5 } else { 0.9 }, BULB, if c.full { 0.06 } else { 0.14 }, rng.next());
+                c.light(Vec3::new(p.x, eave - 0.36, p.y), color, if c.full { 0.5 } else { 0.9 }, BULB, if c.full { 0.06 } else { 0.14 }, rng.next());
                 along += step;
             }
             along -= len;
@@ -349,17 +441,46 @@ fn building(c: &mut Ctx, ring: &[Vec2], height: f32, seed: u32) {
         return;
     }
 
-    // Muros.
-    let mut u = 0.0;
+    // Muros: las ventanas se centran en cada uno según cuántas caben.
+    let bay = BAY[style];
+    let storey = STOREY[style];
+    let floors = ((height - 0.5) / storey).floor().max(1.0) as i32;
+    let front = (0..n).max_by(|&i, &j| ring[i].distance(ring[(i + 1) % n]).total_cmp(&ring[j].distance(ring[(j + 1) % n]))).unwrap_or(0);
+    let mut extras = 0;
     for i in 0..n {
         let (a, b) = (ring[i], ring[(i + 1) % n]);
         let len = a.distance(b);
         let d = (b - a) / len.max(1e-4);
-        let normal = Vec3::new(d.y, 0.0, -d.x);
+        let out = Vec2::new(d.y, -d.x);
+        let normal = Vec3::new(out.x, 0.0, out.y);
         let base = grounds[i].min(grounds[(i + 1) % n]) - 0.6;
+        let bays = ((len - 0.5) / bay).floor().max(0.0) as i32;
+        let u0 = -(len - bays as f32 * bay) * 0.5;
         let p = |q: Vec2, y: f32, uu: f32| (Vec3::new(q.x, y, q.y), Vec2::new(uu, y - floor));
-        c.mesh.fan(&[p(a, base, u), p(b, base, u + len), p(b, eave, u + len), p(a, eave, u)], normal, wall_col, tag);
-        u += len;
+        let quad = [p(a, base, u0), p(b, base, u0 + len), p(b, eave, u0 + len), p(a, eave, u0)];
+        c.mesh.wall(&quad, normal, if i == front { -bays } else { bays }, wall_col, tag);
+
+        // Balcones de verdad en bloques de viviendas y casas de madera.
+        if (style == 5 || (style == 1 && i == front)) && bays > 0 {
+            let every = if style == 5 { 2 + (seed % 2) as i32 } else { 1 };
+            let rail = rgb(if style == 1 { Vec3::new(0.16, 0.09, 0.05) } else { base_wall * rng.range(0.4, 0.9) }, SOLID);
+            let slab = rgb(Vec3::splat(0.35), SOLID);
+            for f in 1..floors {
+                for k in (0..bays).step_by(every as usize) {
+                    if extras >= 24 || c.spare <= 0 {
+                        break;
+                    }
+                    extras += 1;
+                    c.spare -= 2;
+                    let mid = a + d * (-u0 + (k as f32 + 0.5) * bay) + out * 0.55;
+                    let y = floor + f as f32 * storey;
+                    let half = bay * if style == 1 { 0.5 } else { 0.44 };
+                    c.mesh.boxy(Vec3::new(mid.x, y - 0.12, mid.y), d, Vec2::new(half, 0.55), 0.14, slab, [1, 0, 0, 0]);
+                    let edge = mid + out * 0.52;
+                    c.mesh.boxy(Vec3::new(edge.x, y + 0.08, edge.y), d, Vec2::new(half, 0.03), 0.88, rail, [1, 0, 0, 0]);
+                }
+            }
+        }
     }
 
     // Tejado.
@@ -370,6 +491,16 @@ fn building(c: &mut Ctx, ring: &[Vec2], height: f32, seed: u32) {
             nrm = -nrm;
         }
         c.mesh.fan(pts, nrm, roof_col, tag);
+        for i in 1..pts.len() - 1 {
+            c.roofs.push([pts[0].0, pts[i].0, pts[i + 1].0]);
+        }
+    };
+    let fascia_col = rgb(if style == 1 { Vec3::new(0.14, 0.08, 0.045) } else { Vec3::splat(0.4) }, SOLID);
+    // Canto del alero, entre dos puntos del borde.
+    let fascia = |c: &mut Ctx, a: Vec3, b: Vec3| {
+        let n = (b - a).cross(Vec3::Y).normalize_or(Vec3::X);
+        let low = Vec3::Y * 0.2;
+        c.mesh.fan(&[a - low, b - low, b, a].map(|p| (p, Vec2::ZERO)), n, fascia_col, [0; 4]);
     };
     let peak;
     let mut ridge = centroid;
@@ -382,32 +513,51 @@ fn building(c: &mut Ctx, ring: &[Vec2], height: f32, seed: u32) {
         let (r0, r1) = ((p(0) + p(1)) * 0.5, (p(2) + p(3)) * 0.5);
         peak = eave + rise;
         ridge = r0.lerp(r1, 0.3);
-        slope(c, &[at(p(1), eave), at(p(2), eave), at(r1, peak), at(r0, peak)]);
-        slope(c, &[at(p(3), eave), at(p(0), eave), at(r0, peak), at(r1, peak)]);
+        // Los faldones vuelan sobre los muros y sobre los hastiales.
+        let along = (r1 - r0).normalize_or_zero() * 0.4;
+        let (e0, e1) = (r0 - along, r1 + along);
+        for (near, far) in [(p(1), p(2)), (p(0), p(3))] {
+            let width = near.distance(r0).max(1.0);
+            let over = (near - r0) / width * 0.45;
+            let y = eave - rise / width * 0.45;
+            let (a, b) = (near + over - along, far + over + along);
+            slope(c, &[at(a, y), at(b, y), at(e1, peak), at(e0, peak)]);
+            let v = |q: Vec2, y: f32| Vec3::new(q.x, y, q.y);
+            fascia(c, v(a, y), v(b, y));
+            fascia(c, v(a, y), v(e0, peak));
+            fascia(c, v(b, y), v(e1, peak));
+        }
         for (a, b, r) in [(p(0), p(1), r0), (p(2), p(3), r1)] {
             let d = (b - a).normalize_or_zero();
             let w = a.distance(b);
             let tri = [(Vec3::new(a.x, eave, a.y), Vec2::new(0.0, height)), (Vec3::new(b.x, eave, b.y), Vec2::new(w, height)), (Vec3::new(r.x, peak, r.y), Vec2::new(w * 0.5, height + rise))];
             // Sin ventanas en el hastial: se marca con una altura fuera de rango.
-            c.mesh.fan(&tri, Vec3::new(d.y, 0.0, -d.x), wall_col, [tag[0], tag[1], tag[2] | 0x80, tag[3]]);
+            c.mesh.wall(&tri, Vec3::new(d.y, 0.0, -d.x), 0, wall_col, [tag[0], tag[1], tag[2] | 0x80, tag[3]]);
         }
     } else {
         // Faldones hacia un polígono interior, con la cima plana.
-        let d = if height > 18.0 { 0.0 } else { (footprint.sqrt() * 0.16).clamp(0.8, 3.0) };
-        let inner: Vec<Vec2> = (0..n)
+        let flat = height > 32.0 || matches!(style, 5..=7) || (style == 2 && scheme < 0.5);
+        let d = if flat { 0.0 } else { (footprint.sqrt() * 0.18).clamp(0.8, 4.0) };
+        let offset = |d: f32| -> Vec<Vec2> { (0..n)
             .map(|i| {
                 let (a, b, cc) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
                 let (n0, n1) = ((b - a).normalize_or_zero().perp(), (cc - b).normalize_or_zero().perp());
                 let bis = (n0 + n1).normalize_or(n0);
                 b + bis * (d / bis.dot(n0).max(0.45))
             })
-            .collect();
-        let (top, rise) = if d > 0.0 && area(&inner) > footprint * 0.2 { (inner, d * 0.75) } else { (ring.to_vec(), 0.0) };
-        peak = eave + rise;
+            .collect() };
+        let inner = offset(d);
+        let steep = if style == 3 { 1.05 } else { 0.75 };
+        let (top, rise) = if d > 0.0 && area(&inner) > footprint * 0.2 { (inner, d * steep) } else { (ring.to_vec(), 0.0) };
+        // Azotea: queda medio metro por debajo del pretil.
+        peak = if rise > 0.0 { eave + rise } else { eave - 0.55 };
         if rise > 0.0 {
+            let edge = offset(-0.4);
+            let low = eave - 0.4 * steep;
             for i in 0..n {
                 let j = (i + 1) % n;
-                slope(c, &[at(ring[i], eave), at(ring[j], eave), at(top[j], peak), at(top[i], peak)]);
+                slope(c, &[at(edge[i], low), at(edge[j], low), at(top[j], peak), at(top[i], peak)]);
+                fascia(c, Vec3::new(edge[i].x, low, edge[i].y), Vec3::new(edge[j].x, low, edge[j].y));
             }
         }
         let first = c.mesh.verts.len() as u32;
@@ -416,6 +566,28 @@ fn building(c: &mut Ctx, ring: &[Vec2], height: f32, seed: u32) {
         }
         for t in triangulate(&top) {
             c.mesh.idx.extend(t.map(|k| first + k as u32));
+            c.roofs.push(t.map(|k| Vec3::new(top[k].x, peak, top[k].y)));
+        }
+        // Lo que hay en las azoteas: cubos de escalera, máquinas, chimeneas.
+        if footprint > 110.0 && c.spare > 0 {
+            let shape = [top.clone()];
+            let (lo, hi) = top.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+            let axis = (ring[(front + 1) % n] - ring[front]).normalize_or(Vec2::X);
+            for k in 0..(2 + (footprint / 300.0) as usize).min(6) {
+                c.spare -= 1;
+                let q = Vec2::new(rng.range(lo.x, hi.x), rng.range(lo.y, hi.y));
+                let (half, tall, col) = if rise > 0.0 {
+                    (Vec2::new(0.75, 0.32), rng.range(1.2, 2.0), Vec3::new(0.24, 0.13, 0.10))
+                } else if k == 0 {
+                    (Vec2::new(2.2, 1.7), 2.5, base_wall * 0.8)
+                } else {
+                    (Vec2::new(rng.range(0.5, 1.6), rng.range(0.5, 1.2)), rng.range(0.7, 1.6), Vec3::splat(rng.range(0.15, 0.4)))
+                };
+                let corners = [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)];
+                if corners.iter().all(|s: &(f32, f32)| inside(&shape, q + axis * half.x * s.0 * 1.2 + axis.perp() * half.y * s.1 * 1.2)) {
+                    c.mesh.boxy(Vec3::new(q.x, peak - 0.1, q.y), axis, half, tall, rgb(col, SOLID), [1, 0, 0, 0]);
+                }
+            }
         }
     }
 
@@ -702,7 +874,7 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
     let size = size as f32;
     let hf_key = if key.z > crate::terrain::build::MAX_ZOOM { TileKey { z: key.z - 1, x: key.x / 2, y: key.y / 2 } } else { key };
     let hf = HeightField::load(hf_key, proj);
-    let mut c = Ctx { hf: &hf, origin, mesh: Mesh::default(), lights: Vec::new(), smoke: Vec::new(), chimneys: Vec::new(), full, min_h: f32::MAX, max_h: f32::MIN };
+    let mut c = Ctx { hf: &hf, origin, mesh: Mesh::default(), lights: Vec::new(), smoke: Vec::new(), chimneys: Vec::new(), roofs: Vec::new(), full, spare: 5000, alpine: proj.lat_lon(origin.x, origin.z).0.abs() > 45.0, min_h: f32::MAX, max_h: f32::MIN };
     let local = |p: &[f32; 2]| Vec2::new((p[0] - 0.5) * size, (p[1] - 0.5) * size);
     let world_seed = |p: Vec2| {
         let (wx, wz) = (((origin.x + p.x as f64) / 6.0).floor() as i64, ((origin.z + p.y as f64) / 6.0).floor() as i64);
@@ -873,6 +1045,19 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
         }
     }
 
+    if proj.world == World::Pole && (VILLAGE.0 - origin.x).abs() < half as f64 && (VILLAGE.1 - origin.z).abs() < half as f64 {
+        pole::village(&mut c);
+        // Que el piloto pase por encima de la aldea y no se pose en ella.
+        for y in 0..BLOCK {
+            for x in 0..BLOCK {
+                let p = |k: usize, o: f64, v: f64| ((k as f32 + 0.5) / BLOCK as f32 - 0.5) as f64 * size as f64 + o - v;
+                if p(x, origin.x, VILLAGE.0).hypot(p(y, origin.z, VILLAGE.1)) < 112.0 {
+                    blocked[y * BLOCK + x] = 14;
+                }
+            }
+        }
+    }
+
     let (min_h, max_h) = if c.min_h > c.max_h { (0.0, 0.0) } else { (c.min_h, c.max_h) };
-    TownData { key, origin, size, min_h, max_h, verts: c.mesh.verts, indices: c.mesh.idx, lights: c.lights, smoke: c.smoke, buildings, blocked, roads, chimneys: c.chimneys }
+    TownData { key, origin, size, min_h, max_h, verts: c.mesh.verts, indices: c.mesh.idx, lights: c.lights, smoke: c.smoke, buildings, blocked, roads, chimneys: c.chimneys, roofs: Roofs::new(c.roofs, size) }
 }

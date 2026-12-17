@@ -10,9 +10,11 @@ mod hud;
 mod places;
 mod flight;
 mod geo;
+mod lang;
 mod capture;
 mod noise;
 mod renderer;
+mod space;
 mod team;
 mod terrain;
 mod town;
@@ -70,6 +72,12 @@ pub struct Start {
     pub volume: f32,
     /// Villancico con el que empieza la música.
     pub song: usize,
+    /// Acciones de la captura: (segundo, acción).
+    pub script: Vec<(f32, String)>,
+    /// Mundo en el que se arranca.
+    pub world: geo::World,
+    /// Arrancar con el menú principal.
+    pub title: bool,
     /// Destino del mundo al que saltar al arrancar.
     pub goto: Option<String>,
 }
@@ -122,6 +130,11 @@ struct Args {
     manual: bool,
     hud: Option<bool>,
     menu: bool,
+    title: bool,
+    script: Vec<(f32, String)>,
+    /// Se pidió un lugar o una rutina: sin menú de arranque.
+    direct: bool,
+    world: geo::World,
     goto: Option<String>,
     quality: Option<usize>,
     video: Option<String>,
@@ -147,8 +160,9 @@ fn vec3(s: &str) -> Result<DVec3> {
 
 const HELP: &str = "trineo [opciones]
 
-Sin --capture abre la ventana. Arranca con el piloto automático, que encadena
-rutinas: reparto, vuelo rasante, sobre las nubes, aterrizaje y viaje.
+Sin --capture abre la ventana con el menú de arranque, en el Polo Norte.
+El piloto automático encadena rutinas: reparto, vuelo rasante, sobre las nubes,
+aterrizaje y viaje.
   P piloto automático sí/no · N siguiente rutina · M destinos (flechas y Enter, o clic)
   Mouse: arrastrar con el botón izquierdo dirige · rueda cambia la velocidad ·
     botón derecho mira alrededor · C deja el mouse al mando sin apretar botones
@@ -156,14 +170,18 @@ rutinas: reparto, vuelo rasante, sobre las nubes, aterrizaje y viaje.
     velocímetro = velocidad; botón central = vista
   F11 (o maximizar) pantalla completa; Esc sale de ella
   A/D o ←/→ girar · W/S o ↑/↓ picar/subir · R/F acelerar/frenar · Shift turbo
-    (tocar un mando quita el piloto; para aterrizar, bajar despacio hasta la nieve;
-     para despegar, acelerar con R y tirar con S)
-  B música sí/no · V cambiar de vista · H ayuda y datos en pantalla · Esc salir
+  L aterrizar aquí mismo, o despegar
+    (tocar un mando quita el piloto; se puede tocar el suelo o un tejado a
+     cualquier velocidad; para ir a la Luna, apuntarle y acelerar con R)
+  B música sí/no · V cambiar de vista · H ayuda y datos en pantalla · Esc menú
 
 Juego:
   --manual                arranca con el mando manual
-  --routine RUTINA        reparto, rasante, nubes, aterrizaje o viaje
-  --goto LUGAR            salta al arrancar a un destino de la lista (p. ej. Praga)
+  --routine RUTINA        reparto, rasante, nubes, aterrizaje, viaje o luna
+  --goto LUGAR            salta al arrancar a un destino de la lista (p. ej. Praga, polo o luna)
+  --polo / --luna         arranca en la aldea del Polo Norte o en la Luna
+  --inicio                muestra el menú de arranque (es lo normal si no se pide lugar ni rutina)
+  --lang es|en            idioma; por omisión el del sistema (español, o inglés si es otro)
   --hud / --no-hud        ayuda y datos en pantalla (no por omisión: están en el tablero)
   --menu                  con --capture: muestra la lista de destinos
 
@@ -204,7 +222,26 @@ produce siempre el mismo resultado):
   --capture DIR           en vez de un video, cuadros PNG sueltos y audio.wav
   --frames N --fps N --size ANCHOxALTO --cloud-steps N
   --fur N                 multiplica las capas de pelo de los renos (2 en video)
+  --guion S:ACCION,...    acciones en ciertos segundos: arriba, abajo, enter, esc, destinos,
+                          aterrizar, piloto, manual, rutina, vista
   --bench                 con --capture: mide ms por cuadro sin escribir archivos";
+
+const HELP_EN: &str = "trineo [options]
+
+Without --capture it opens the window with the start menu, at the North Pole.
+  Mouse: drag with the left button to steer, wheel for speed, right button to look
+  Arrows or WASD fly · R/F speed · Shift boost · L land or take off · P autopilot
+  N next routine · M destinations · B music · V view · H help · F11 full screen · Esc menu
+
+Main options (run with --lang es for the full list, in Spanish):
+  --lang es|en            language; the system one by default
+  --goto PLACE            jump to a destination (Prague, pole, moon...)
+  --lat D --lon D         any place, in degrees
+  --utc YYYY-MM-DDTHH:MM  date and time
+  --manual                start with manual controls
+  --quality auto|alta|media|baja
+  --no-music  --no-audio  --volume 0..2
+  --video FILE.mp4 --seconds N --size WxH   render a video (needs ffmpeg)";
 
 fn parse_args() -> Result<Args> {
     let mut a = Args {
@@ -222,6 +259,10 @@ fn parse_args() -> Result<Args> {
         manual: false,
         hud: None,
         menu: false,
+        title: false,
+        script: Vec::new(),
+        direct: false,
+        world: geo::World::Earth,
         goto: None,
         quality: None,
         video: None,
@@ -249,6 +290,7 @@ fn parse_args() -> Result<Args> {
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
+        a.direct |= matches!(arg.as_str(), "--lat" | "--lon" | "--pos" | "--routine" | "--manual" | "--goto" | "--alt" | "--menu" | "--polo" | "--luna");
         let mut val = || it.next().with_context(|| format!("falta el valor de {arg}"));
         match arg.as_str() {
             "--capture" => a.capture_dir = Some(val()?),
@@ -281,6 +323,20 @@ fn parse_args() -> Result<Args> {
             "--no-hud" => a.hud = Some(false),
             "--menu" => a.menu = true,
             "--goto" => a.goto = Some(val()?),
+            "--inicio" => a.title = true,
+            "--guion" => {
+                for step in val()?.split(',') {
+                    let (at, what) = step.split_once(':').context("--guion espera SEGUNDO:ACCION,...")?;
+                    a.script.push((at.trim().parse()?, what.trim().to_string()));
+                }
+            }
+            "--polo" => a.world = geo::World::Pole,
+            "--luna" => a.world = geo::World::Moon,
+            "--lang" => lang::set_english(match val()?.as_str() {
+                "es" => false,
+                "en" => true,
+                _ => anyhow::bail!("--lang espera es o en"),
+            }),
             "--quality" => {
                 a.quality = match val()?.as_str() {
                     "auto" => None,
@@ -305,7 +361,7 @@ fn parse_args() -> Result<Args> {
                 std::process::exit(0);
             }
             "-h" | "--help" => {
-                println!("{HELP}");
+                println!("{}", lang::t(HELP, HELP_EN));
                 std::process::exit(0);
             }
             other => anyhow::bail!("argumento desconocido: {other} (use --help)"),
@@ -329,7 +385,15 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     attach_console();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,trineo=info")).init();
-    let args = parse_args()?;
+    lang::detect();
+    let mut args = parse_args()?;
+    args.title |= !args.direct && args.capture_dir.is_none() && args.video.is_none();
+    if args.title {
+        args.world = geo::World::Pole;
+    }
+    if args.world == geo::World::Pole {
+        args.settings.lat = 89.9;
+    }
     let sky = args.settings.sky(0.0);
     let deg = |v: Vec3| (v.y.asin().to_degrees(), v.x.atan2(-v.z).to_degrees().rem_euclid(360.0));
     let ((ma, mz), (sa, _)) = (deg(sky.moon_dir), deg(sky.sun_dir));
@@ -345,6 +409,9 @@ fn main() -> Result<()> {
         frozen: args.capture_dir.is_some() || args.video.is_some(),
         hud: args.hud.unwrap_or(false),
         menu: args.menu,
+        world: args.world,
+        title: args.title,
+        script: args.script,
         goto: args.goto,
         quality: args.quality,
         audio: args.audio,

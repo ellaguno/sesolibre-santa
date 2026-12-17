@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::mpsc};
 use glam::DVec3;
 
 use crate::{
-    geo::{Projection, TileKey},
+    geo::{Projection, TileKey, World},
     vector::{self, Kind},
 };
 
@@ -36,6 +36,36 @@ pub const WORLD: &[(&str, f64, f64)] = &[
     ("Monterrey", 25.672, -100.309),
     ("Tokio", 35.68, 139.767),
 ];
+
+/// Nombre de un destino en el idioma actual.
+pub fn local(name: &str) -> &str {
+    let en = match name {
+        "Salzburgo" => "Salzburg",
+        "Viena" => "Vienna",
+        "Praga" => "Prague",
+        "Londres" => "London",
+        "Roma" => "Rome",
+        "Estocolmo" => "Stockholm",
+        "Reikiavik" => "Reykjavik",
+        "Nueva York" => "New York",
+        "Ciudad de Mexico" => "Mexico City",
+        "Tokio" => "Tokyo",
+        n => n,
+    };
+    crate::lang::t(name, en)
+}
+
+/// Destino con ese nombre, en español o en inglés.
+pub fn find(name: &str) -> Option<(&'static str, f64, f64)> {
+    let wanted = plain(name);
+    let was = crate::lang::english();
+    let hit = [false, true].into_iter().find_map(|en| {
+        crate::lang::set_english(en);
+        WORLD.iter().find(|(n, ..)| plain(local(n)) == wanted).copied()
+    });
+    crate::lang::set_english(was);
+    hit
+}
 
 pub struct Place {
     pub name: String,
@@ -75,8 +105,7 @@ pub fn plain(s: &str) -> String {
 }
 
 impl Places {
-    pub fn new(lat: f64, lon: f64) -> Self {
-        let proj = Projection::new(lat, lon);
+    pub fn new(proj: Projection) -> Self {
         let (jobs, job_rx) = mpsc::channel::<TileKey>();
         let (done_tx, done) = mpsc::channel();
         std::thread::spawn(move || {
@@ -110,6 +139,9 @@ impl Places {
 
     /// Pide las teselas alrededor de la cámara y recoge las que llegaron.
     pub fn update(&mut self, cam: DVec3) {
+        if self.proj.world != World::Earth {
+            return;
+        }
         let center = self.proj.tile_at(ZOOM, cam.x, cam.z);
         for dy in -1i64..=1 {
             for dx in -1i64..=1 {

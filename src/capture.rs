@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use crate::{
     flight::{self, Controls},
     game::Game,
+    geo::Projection,
     renderer::{FrameParams, Renderer},
     Settings, Start,
 };
@@ -37,7 +38,7 @@ pub fn run(job: &Job) -> Result<()> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let (_adapter, gpu) = pollster::block_on(crate::request_gpu(&instance, None))?;
     let set = job.settings;
-    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, OUT_FORMAT, width, height, set.lat, set.lon)?;
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, OUT_FORMAT, width, height, Projection::of(job.start.world, set.lat, set.lon))?;
     renderer.team.visible = job.start.show_team;
 
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -74,7 +75,7 @@ pub fn run(job: &Job) -> Result<()> {
         look.y += renderer.terrain.height_at(look.x, look.z).unwrap_or(0.0) as f64;
         start_pose = Some(flight::sleigh_at(eye, look));
     }
-    let mut game = Game::new(set.clone(), &Start { sleigh: start_pose, goto: None, ..*job.start });
+    let mut game = Game::new(set.clone(), &Start { sleigh: start_pose, goto: None, script: Vec::new(), ..*job.start });
     if let Some(name) = &job.start.goto {
         anyhow::ensure!(game.jump_to(name), "destino desconocido: {name}");
     }
@@ -113,6 +114,9 @@ pub fn run(job: &Job) -> Result<()> {
             measured = std::time::Instant::now();
         }
         let t0 = std::time::Instant::now();
+        for (_, what) in job.start.script.iter().filter(|(at, _)| (at * fps as f32).round() as u32 == i) {
+            anyhow::ensure!(game.act(what), "acción de guion desconocida: {what}");
+        }
         let camera = game.step(&gpu.device, &gpu.queue, &mut renderer, &Controls::default(), dt, time, true);
         let t1 = std::time::Instant::now();
         if !game.frozen && game.pilot.label() != last_label {
@@ -137,7 +141,8 @@ pub fn run(job: &Job) -> Result<()> {
         renderer.set_hud(&gpu.queue, &hud);
 
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let sky = set.sky(time);
+        let sky = game.sky(time);
+        let heavens = game.heavens(time);
         let frame = FrameParams {
             time,
             frame: i,
@@ -146,7 +151,7 @@ pub fn run(job: &Job) -> Result<()> {
             cloud_cover: set.cloud_cover,
             cloud_steps: job.cloud_steps,
             wind: set.wind * time,
-            moon_scale: set.moon_scale,
+            heavens: &heavens,
             cloud_layer: (set.cloud_base, set.cloud_base + 1400.0),
         };
         let t2 = std::time::Instant::now();

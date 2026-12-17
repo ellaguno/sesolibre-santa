@@ -93,9 +93,19 @@ struct Gift {
     p0: DVec3,
     v0: Vec3,
     p1: DVec3,
+    last: DVec3,
     t: f32,
     dur: f32,
     hue: u8,
+}
+
+/// Terrón de nieve que salta al tocar el suelo.
+struct Clod {
+    pos: DVec3,
+    vel: Vec3,
+    life: f32,
+    size: f32,
+    shade: f32,
 }
 
 struct Spark {
@@ -118,6 +128,7 @@ pub struct Life {
     bind: wgpu::BindGroup,
     gifts: Vec<Gift>,
     sparks: Vec<Spark>,
+    clods: Vec<Clod>,
     targeted: HashSet<(TileKey, u32)>,
     cooldown: f32,
     rng: Rng,
@@ -199,6 +210,7 @@ impl Life {
             bind,
             gifts: Vec::new(),
             sparks: Vec::new(),
+            clods: Vec::new(),
             targeted: HashSet::new(),
             cooldown: 1.0,
             dropping: true,
@@ -208,7 +220,23 @@ impl Life {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Rociada de nieve (o de polvo, si `shade` es oscuro) alrededor de un golpe.
+    pub fn splash(&mut self, pos: DVec3, vel: Vec3, power: f32, shade: f32) {
+        let count = (40.0 + power * 260.0) as usize;
+        for _ in 0..count.min(900 - self.clods.len().min(900)) {
+            let a = self.rng.next() * std::f32::consts::TAU;
+            let out = self.rng.range(0.5, 2.6);
+            let dir = Vec3::new(a.cos(), 0.0, a.sin());
+            self.clods.push(Clod {
+                pos: pos + (dir * out).as_dvec3(),
+                vel: dir * self.rng.range(1.0, 4.0 + 7.0 * power) + Vec3::Y * self.rng.range(1.0, 3.0 + 8.0 * power) + vel * self.rng.range(0.1, 0.7),
+                life: self.rng.range(0.5, 1.8),
+                size: 0.02 + 0.10 * self.rng.next().powi(3),
+                shade,
+            });
+        }
+    }
+
     pub(super) fn pending(&self, key: TileKey, i: u32) -> bool {
         !self.targeted.contains(&(key, i))
     }
@@ -326,6 +354,7 @@ impl Life {
                         p0: s.to_world(Vec3::new(side * 2.4, -0.7, -2.2)),
                         v0: forward * s.speed + q * Vec3::new(side * 9.0, 7.0, 0.0),
                         p1: world,
+                        last: s.to_world(Vec3::new(side * 2.4, -0.7, -2.2)),
                         t: 0.0,
                         dur: (dist as f32 / 70.0 + drop_h / 60.0).clamp(1.6, 8.0),
                         hue: (self.rng.next() * 5.0) as u8,
@@ -350,14 +379,19 @@ impl Life {
             props.push(Prop { pos: rel.to_array(), half: [0.42, 0.34, 0.42], quat: qa, color: rgba(wrap, 0.6) });
             props.push(Prop { pos: rel.to_array(), half: [0.44, 0.36, 0.07], quat: qa, color: rgba(Vec3::new(0.8, 0.6, 0.12), 1.0) });
             props.push(Prop { pos: rel.to_array(), half: [0.07, 0.36, 0.44], quat: qa, color: rgba(Vec3::new(0.8, 0.6, 0.12), 1.0) });
-            let mut spark = |vel: Vec3, span: f32, color: Vec3| self.sparks.push(Spark { pos: world, vel, life: span, span, color });
+            // La estela nace donde el regalo ya pasó: sobre él no brilla nada.
+            let moved = (world - g.last).as_vec3();
+            let heading = moved.normalize_or(Vec3::Y);
+            g.last = world;
             let r = |k: u32| (mix((g.t * 977.0) as u32 ^ k.wrapping_mul(0x9e37_79b9)) >> 8) as f32 / (1 << 24) as f32 - 0.5;
-            spark(Vec3::new(r(1), r(2) + 0.3, r(3)) * 2.5, 0.9, GOLD);
-            if u >= 1.0 {
-                for k in 0..22 {
-                    let dir = Vec3::new(r(10 + k), r(40 + k).abs() * 1.6 + 0.2, r(70 + k)).normalize();
-                    spark(dir * (3.0 + 5.0 * r(100 + k).abs()), 1.3, if k % 3 == 0 { Vec3::ONE } else { GOLD });
+            for k in 0..2 {
+                let back = 1.5 + moved.length() * (k as f32 * 0.5 + r(5 + k) * 0.5 + 0.25);
+                if g.t * moved.length() / dt.max(1e-4) > back {
+                    let jitter = Vec3::new(r(1 + k), r(11 + k), r(21 + k)) * 0.3;
+                    self.sparks.push(Spark { pos: world + (jitter - heading * back).as_dvec3(), vel: jitter * 1.5, life: 1.1, span: 1.1, color: GOLD });
                 }
+            }
+            if u >= 1.0 {
                 self.delivered += 1;
                 self.gifts.swap_remove(i);
             } else {
@@ -366,13 +400,25 @@ impl Life {
         }
         self.sparks.retain_mut(|s| {
             s.life -= dt;
-            s.vel.y -= 3.5 * dt;
+            s.vel.y -= 0.8 * dt;
             s.pos += (s.vel * dt).as_dvec3();
             s.life > 0.0
         });
         for s in &self.sparks {
             let k = s.life / s.span;
             light(&mut lights, (s.pos - cam).as_vec3(), s.color, k * (0.22 + 0.14 * (s.life * 37.0).sin()), 0.08);
+        }
+
+        self.clods.retain_mut(|c| {
+            c.life -= dt;
+            c.vel.y -= 9.8 * dt;
+            c.vel *= 1.0 - (1.2 * dt).min(0.5);
+            c.pos += (c.vel * dt).as_dvec3();
+            c.life > 0.0
+        });
+        for c in &self.clods {
+            let half = c.size * (c.life * 3.0).min(1.0);
+            props.push(Prop { pos: (c.pos - cam).as_vec3().to_array(), half: [half; 3], quat: Quat::from_rotation_y(c.size * 90.0).to_array(), color: rgba(Vec3::splat(c.shade), 0.0) });
         }
 
         props.truncate(MAX_PROPS);

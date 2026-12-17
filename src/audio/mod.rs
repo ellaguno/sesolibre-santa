@@ -21,11 +21,14 @@ pub struct Scene {
     /// 1 en vuelo, 0 posado.
     pub air: f32,
     pub delivered: u32,
+    /// Golpes contados y la fuerza del último, 0..1.
+    pub hits: u32,
+    pub power: f32,
 }
 
 impl Default for Scene {
     fn default() -> Self {
-        Self { speed: 45.0, air: 1.0, delivered: 0 }
+        Self { speed: 45.0, air: 1.0, delivered: 0, hits: 0, power: 0.0 }
     }
 }
 
@@ -57,6 +60,9 @@ pub struct Engine {
     clock: f32,
     delivered: u32,
     chime_wait: f32,
+    hits: u32,
+    /// Golpe sonando: fuerza, segundos desde que pegó y ruido filtrado.
+    thud: (f32, f32, f32),
     pub music: bool,
     pub effects: bool,
     pub volume: f32,
@@ -82,6 +88,8 @@ impl Engine {
             clock: -1.5,
             delivered: 0,
             chime_wait: 0.0,
+            hits: 0,
+            thud: (0.0, 9.0, 0.0),
             music: true,
             effects: true,
             volume: 1.0,
@@ -157,6 +165,11 @@ impl Engine {
                 self.start(Inst::Vibes, note, 0.3, 0.22, pan);
             }
 
+            if scene.hits != self.hits {
+                self.hits = scene.hits;
+                self.thud = (0.25 + 0.75 * scene.power, 0.0, 0.0);
+            }
+
             let mut dry = [[0.0f32; 2]; 64];
             let mut wet = [0.0f32; 64];
             for v in &mut self.voices {
@@ -190,6 +203,16 @@ impl Engine {
             for i in 0..frames {
                 let (rl, rr) = self.reverb.process(wet[i] * 0.03);
                 let (al, ar) = if self.effects { self.ambience.sample(scene) } else { (0.0, 0.0) };
+                // Golpe: un bombo grave y el crujido de la nieve.
+                let mut hit = 0.0;
+                if self.effects && self.thud.1 < 1.2 {
+                    let t = self.thud.1;
+                    self.thud.2 += (self.rng.noise() - self.thud.2) * 0.16;
+                    let boom = (std::f32::consts::TAU * (42.0 * t + 6.0 * (1.0 - (-18.0 * t).exp()))).sin() * (-7.0 * t).exp();
+                    hit = self.thud.0 * (0.75 * boom + 0.9 * self.thud.2 * (-5.0 * t).exp()) * (t * 300.0).min(1.0);
+                    self.thud.1 += dt;
+                }
+                let (al, ar) = (al + hit, ar + hit);
                 // Limitador suave: nunca recorta.
                 block[i * 2] = (dry[i][0] * 0.30 + rl + al).tanh() * self.volume;
                 block[i * 2 + 1] = (dry[i][1] * 0.30 + rr + ar).tanh() * self.volume;

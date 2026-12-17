@@ -6,7 +6,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 
 use super::sdf::{self, Material, SkinVertex};
-use crate::{hud::glyph, renderer::{self, TexSpec}};
+use crate::{hud::glyph, lang::t, renderer::{self, TexSpec}};
 
 /// Lo que muestran los instrumentos.
 #[derive(Clone, Default)]
@@ -41,6 +41,8 @@ pub enum Button {
     View,
     Help,
     Screen,
+    /// Posarse aquí mismo, o despegar.
+    Land,
 }
 
 /// Botón bajo un rayo dado en el espacio del trineo.
@@ -73,7 +75,7 @@ pub fn pick(origin: Vec3, dir: Vec3) -> Option<Button> {
     let q = p - SPEED.0;
     if q.length() < SPEED.1 && q.length() > SPEED.1 * 0.2 {
         let f = (q.x.atan2(q.y).to_degrees() + 135.0) / 270.0;
-        return (-0.05..1.05).contains(&f).then(|| Button::Speed(f.clamp(0.0, 1.0) * SPEED_MAX));
+        return (-0.05..1.05).contains(&f).then(|| Button::Speed(speed_at(f)));
     }
     None
 }
@@ -263,13 +265,14 @@ const BUG: Cell = [996.0, 776.0, 96.0, 96.0];
 const JEWEL: Cell = [1100.0, 776.0, 128.0, 128.0];
 const PLATE: Cell = [1236.0, 776.0, 640.0, 64.0];
 /// Botones de latón: centro, medio tamaño y rótulo.
-const KEY_HALF: Vec2 = Vec2::new(0.056, 0.0125);
-const KEYS: [(Vec2, &str, Button); 3] = [
-    (Vec2::new(-0.530, -0.149), "AYUDA", Button::Help),
-    (Vec2::new(-0.405, -0.149), "VISTA", Button::View),
-    (Vec2::new(-0.280, -0.149), "PANTALLA", Button::Screen),
+const KEY_HALF: Vec2 = Vec2::new(0.051, 0.0125);
+const KEYS: [(Vec2, [&str; 2], Button); 4] = [
+    (Vec2::new(-0.537, -0.149), ["AYUDA", "HELP"], Button::Help),
+    (Vec2::new(-0.424, -0.149), ["VISTA", "VIEW"], Button::View),
+    (Vec2::new(-0.311, -0.149), ["PANTALLA", "SCREEN"], Button::Screen),
+    (Vec2::new(-0.198, -0.149), ["ATERRIZAR", "LAND"], Button::Land),
 ];
-const KEY_CELLS: [Cell; 3] = [[1236.0, 848.0, 288.0, 64.0], [1532.0, 848.0, 288.0, 64.0], [1236.0, 920.0, 288.0, 64.0]];
+const KEY_CELLS: [Cell; 4] = [[1236.0, 848.0, 288.0, 64.0], [1532.0, 848.0, 288.0, 64.0], [1236.0, 920.0, 288.0, 64.0], [1532.0, 920.0, 288.0, 64.0]];
 const SANTA: Cell = [0.0, 1504.0, 358.0, 512.0];
 const PLAIN: Cell = [1900.0, 776.0, 32.0, 32.0];
 const MARK: Cell = [996.0, 880.0, 96.0, 96.0];
@@ -406,7 +409,24 @@ fn sweep(f: f32) -> f32 {
 
 /// Marcas del reloj de altura sobre el suelo, a intervalos iguales.
 const AGL_MARKS: [f32; 7] = [0.0, 10.0, 30.0, 100.0, 300.0, 1000.0, 3000.0];
-const SPEED_MAX: f32 = 700.0;
+/// Marcas del velocímetro (km/h): cada tramo corre más que el anterior.
+const SPEED_MARKS: [f32; 8] = [0.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 5000.0, 20_000.0];
+
+fn speed_fraction(v: f32) -> f32 {
+    for k in 0..7 {
+        let (a, b) = (SPEED_MARKS[k], SPEED_MARKS[k + 1]);
+        if v < b {
+            return (k as f32 + ((v.max(0.0) - a) / (b - a)).clamp(0.0, 1.0)) / 7.0;
+        }
+    }
+    1.0
+}
+
+fn speed_at(f: f32) -> f32 {
+    let x = f.clamp(0.0, 1.0) * 7.0;
+    let k = (x as usize).min(6);
+    SPEED_MARKS[k] + (SPEED_MARKS[k + 1] - SPEED_MARKS[k]) * (x - k as f32)
+}
 
 fn agl_fraction(v: f32) -> f32 {
     for k in 0..6 {
@@ -452,14 +472,14 @@ fn bake() -> Vec<[f32; 4]> {
     }
     cv.paint(CARD, |p| (p.length() - r * 0.075, gold));
     cv.paint(CARD, |p| (p.length() - r * 0.045, INK));
-    for (k, t) in ["N", "E", "S", "O"].iter().enumerate() {
+    for (k, t) in ["N", "E", "S", t("O", "W")].iter().enumerate() {
         let a = k as f32 * std::f32::consts::FRAC_PI_2;
         cv.text(CARD, dir(a) * r * 0.745, r * 0.185, a, if k == 0 { RED } else { INK }, t);
     }
 
     // Relojes.
     let r = 192.0;
-    for (cell, title, unit) in [(F_SPEED, "VELOCIDAD", "KM/H"), (F_ALTI, "ALTITUD", "X100 M"), (F_GROUND, "SUELO", "METROS")] {
+    for (cell, title, unit) in [(F_SPEED, t("VELOCIDAD", "SPEED"), "KM/H"), (F_ALTI, t("ALTITUD", "ALTITUDE"), "X100 M"), (F_GROUND, t("SUELO", "GROUND"), t("METROS", "METERS"))] {
         parchment(&mut cv, cell, r);
         cv.paint(cell, |p| ((p.length() - r * 0.965).abs() - 1.6, INK));
         let tick = |cv: &mut Canvas, a: f32, long: bool, c| cv.seg(cell, dir(a) * r * if long { 0.82 } else { 0.88 }, dir(a) * r * 0.95, if long { 3.0 } else { 1.4 }, c);
@@ -475,7 +495,10 @@ fn bake() -> Vec<[f32; 4]> {
                 let f = k as f32 / 35.0;
                 tick(&mut cv, sweep(f), k % 5 == 0, if k >= 30 { RED } else { INK });
                 if k % 5 == 0 {
-                    cv.text(cell, dir(sweep(f)) * r * 0.67, r * 0.125, 0.0, if k >= 30 { RED } else { INK }, &format!("{}", k * 20));
+                    cv.text(cell, dir(sweep(f)) * r * 0.67, r * 0.125, 0.0, if k >= 30 { RED } else { INK }, &{
+                        let m = SPEED_MARKS[k / 5];
+                        if m >= 1000.0 { format!("{}K", m / 1000.0) } else { format!("{m}") }
+                    });
                 }
             }
         } else {
@@ -538,14 +561,15 @@ fn bake() -> Vec<[f32; 4]> {
         let k = if edge > -3.0 { 0.6 } else { 0.85 + 0.15 * grain(Vec2::new(p.x / 40.0, p.y)) };
         (edge, [0.58 * k, 0.38 * k, 0.12 * k])
     });
-    cv.text(PLATE, Vec2::ZERO, 24.0, 0.0, INK, "MAPA (C) OPENSTREETMAP");
+    cv.text(PLATE, Vec2::ZERO, 24.0, 0.0, INK, t("MAPA (C) OPENSTREETMAP", "MAP (C) OPENSTREETMAP"));
     for ((_, text, _), cell) in KEYS.iter().zip(KEY_CELLS) {
+        let text = t(text[0], text[1]);
         cv.paint(cell, |p| {
             let edge = (p.x.abs() - 124.0).max(0.0).hypot((p.y.abs() - 12.0).max(0.0)) - 18.0;
             let k = if edge > -4.0 { 0.75 + 0.55 * (p.y / 30.0) } else { 0.95 + 0.12 * grain(Vec2::new(p.x / 40.0, p.y)) };
             (edge, [0.62 * k, 0.41 * k, 0.13 * k])
         });
-        cv.text(cell, Vec2::ZERO, 30.0, 0.0, INK, text);
+        cv.text(cell, Vec2::ZERO, if text.len() > 8 { 27.0 } else { 30.0 }, 0.0, INK, text);
     }
     if let Err(e) = santa(&mut cv) {
         log::warn!("sin figura de Santa: {e}");
@@ -795,7 +819,7 @@ impl Needles {
             q.quad(c, Vec2::splat(r * 200.0 / 192.0), 0.0045, 0.0, cell, lit, glow, 0.4);
         }
         let blue = [0.02, 0.03, 0.07];
-        q.needle(SPEED.0, SPEED.1 * 0.80, 0.009, sweep(self.speed / SPEED_MAX), 1.0, [0.30, 0.015, 0.01]);
+        q.needle(SPEED.0, SPEED.1 * 0.80, 0.009, sweep(speed_fraction(self.speed)), 1.0, [0.30, 0.015, 0.01]);
         q.needle(GROUND.0, GROUND.1 * 0.78, 0.009, sweep(self.agl), 1.0, blue);
         q.needle(ALTI.0, ALTI.1 * 0.50, 0.008, self.altitude / 10_000.0 * TAU, 1.7, blue);
         q.needle(ALTI.0, ALTI.1 * 0.84, 0.010, (self.altitude / 1000.0).rem_euclid(1.0) * TAU, 1.0, blue);
@@ -824,9 +848,9 @@ impl Needles {
                 q.quad(p, Vec2::new(size * 0.485, size * 0.667), 0.003, 0.0, ink_cell(char_index(ch)), [0.80, 0.55, 0.20, 1.0], 0.22, 0.5);
             }
         };
-        label(GIFTS - Vec2::new(0.0, GIFT_HALF.y + 0.017), 0.016, "REGALOS");
-        label(LAMPS[0] + Vec2::new(-0.060, 0.0), 0.0135, "PILOTO");
-        label(LAMPS[1] + Vec2::new(-0.060, 0.0), 0.0135, "MUSICA");
+        label(GIFTS - Vec2::new(0.0, GIFT_HALF.y + 0.017), 0.016, t("REGALOS", "GIFTS"));
+        label(LAMPS[0] + Vec2::new(-0.060, 0.0), 0.0135, t("PILOTO", "PILOT"));
+        label(LAMPS[1] + Vec2::new(-0.060, 0.0), 0.0135, t("MUSICA", "MUSIC"));
         for (c, on, color) in [(LAMPS[0], d.auto, [0.15, 1.0, 0.30]), (LAMPS[1], d.music, [1.0, 0.45, 0.10])] {
             let k = if on { 1.0 } else { 0.16 };
             q.quad(c, Vec2::splat(0.0115), 0.006, 0.0, JEWEL, [color[0] * k, color[1] * k, color[2] * k, 1.0], if on { 1.3 } else { 0.1 }, 0.8);
@@ -859,7 +883,7 @@ mod tests {
         for k in KEYS {
             assert_eq!(hit(k.0), Some(k.2));
         }
-        match hit(SPEED.0 + dir(sweep(300.0 / SPEED_MAX)) * SPEED.1 * 0.7) {
+        match hit(SPEED.0 + dir(sweep(speed_fraction(300.0))) * SPEED.1 * 0.7) {
             Some(Button::Speed(v)) => assert!((v - 300.0).abs() < 1.0, "{v}"),
             other => panic!("{other:?}"),
         }

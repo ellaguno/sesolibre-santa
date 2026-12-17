@@ -67,6 +67,7 @@ fn ign(p: vec2<f32>) -> f32 {
 
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
+    if (G.world.y > 1.5 || G.cam_pos.y > 60000.0) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
     let dir = view_dir(in.ndc);
     let ro = G.cam_pos.xyz;
 

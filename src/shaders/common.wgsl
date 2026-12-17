@@ -13,6 +13,10 @@ struct Globals {
     resolution: vec4<f32>,       // xy píxeles, z cobertura de nubes, w pasos de nube
     wind: vec4<f32>,             // xy desplazamiento acumulado del viento (m), z nº de cuadro, w píxeles por radián
     cloud: vec4<f32>,            // x base, y cima de la capa de nubes (m), z altitud de la nieve (m), w calidez 0..1
+    world: vec4<f32>,            // x radio del astro (m), y 0 Tierra 1 Polo 2 Luna, z espacio 0..1, w cortinilla
+    orb: vec4<f32>,              // xyz hacia el astro del cielo (Luna, o Tierra desde la Luna), w distancia en radios suyos
+    planet: vec4<f32>,           // xyz centro de la Tierra respecto a la cámara, en radios
+    site: vec4<f32>,             // x latitud, y longitud (rad), z aurora
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
@@ -83,7 +87,7 @@ fn ray_sphere(ro: vec3<f32>, rd: vec3<f32>, rad: f32, far: bool) -> f32 {
 }
 
 fn cam_radius() -> f32 {
-    return R_GROUND + max(G.cam_pos.y, 2.0) * 0.001;
+    return R_GROUND + clamp(G.cam_pos.y, 2.0, 99000.0) * 0.001;
 }
 
 fn transmittance(r: f32, mu: f32) -> vec3<f32> {
@@ -95,17 +99,19 @@ fn transmittance(r: f32, mu: f32) -> vec3<f32> {
 // Luz de luna que llega a una altura dada (m) sobre el terreno.
 fn moon_light(height_m: f32) -> vec3<f32> {
     let l = G.moon_dir.xyz;
+    if (G.world.y > 1.5) { return vec3<f32>(5.6, 5.3, 4.9); } // luz del Sol, sin aire
     let vis = smoothstep(-0.03, 0.02, l.y);
     return MOON_E * transmittance(R_GROUND + max(height_m, 0.0) * 0.001, l.y) * vis;
 }
 
 // Radiancia del cielo en una dirección, desde la altura de la cámara.
 fn sample_sky(dir: vec3<f32>) -> vec3<f32> {
+    if (G.world.y > 1.5) { return vec3<f32>(0.010, 0.0105, 0.012); }
     let dip = acos(R_GROUND / cam_radius());
     let el = asin(clamp(dir.y, -1.0, 1.0)) + dip;
     let c = sign(el) * sqrt(min(abs(el) / (PI * 0.5), 1.0));
     let u = atan2(dir.z, dir.x) / (2.0 * PI);
-    return textureSampleLevel(skyview_lut, lut_samp, vec2<f32>(fract(u), clamp(c * 0.5 + 0.5, 0.005, 0.995)), 0.0).rgb;
+    return textureSampleLevel(skyview_lut, lut_samp, vec2<f32>(fract(u), clamp(c * 0.5 + 0.5, 0.005, 0.995)), 0.0).rgb * (1.0 - G.world.z) + vec3<f32>(0.016, 0.020, 0.028) * G.world.z;
 }
 
 // ---------------------------------------------------------------- mundo
@@ -115,17 +121,16 @@ fn snow_amount(height_m: f32, vary: f32) -> f32 {
     return clamp(0.5 + (height_m - G.cloud.z) / 500.0 + vary, 0.0, 1.0);
 }
 
-const EARTH_R: f32 = 6371000.0;
-
 // Curvatura terrestre sobre posiciones relativas a la cámara: lo lejano se
 // hunde bajo el horizonte.
 fn curve(rel: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(rel.x, rel.y - dot(rel.xz, rel.xz) / (2.0 * EARTH_R), rel.z);
+    return vec3<f32>(rel.x, rel.y - dot(rel.xz, rel.xz) / (2.0 * G.world.x), rel.z);
 }
 
 // Perspectiva aérea: bruma que se adelgaza con la altura, integrada de forma
 // analítica a lo largo del rayo cámara -> punto.
 fn aerial(col: vec3<f32>, rel: vec3<f32>) -> vec3<f32> {
+    if (G.world.y > 1.5) { return col; }
     let dist = length(rel);
     const H: f32 = 1400.0;
     let h0 = G.cam_pos.y;

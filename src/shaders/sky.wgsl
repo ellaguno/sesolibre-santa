@@ -1,5 +1,6 @@
 @group(1) @binding(0) var moon_tex: texture_2d<f32>;
 @group(1) @binding(1) var moon_samp: sampler;
+@group(1) @binding(2) var earth_tex: texture_2d<f32>; // raíz del color, y luces de ciudades en alfa
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -56,6 +57,134 @@ fn milky_way(e: vec3<f32>) -> vec3<f32> {
     return mix(vec3<f32>(0.62, 0.72, 1.0), vec3<f32>(1.0, 0.86, 0.66), clamp(bulge * 2.0, 0.0, 1.0)) * dens * 0.05;
 }
 
+// Corte del rayo con el astro del cielo: normal de la superficie y cobertura.
+fn orb(dir: vec3<f32>) -> vec4<f32> {
+    let md = G.orb.xyz;
+    let d = G.orb.w;
+    if (dot(dir, md) <= 0.0) { return vec4<f32>(0.0); }
+    let w = cross(dir, md) * d;
+    let rr = dot(w, w);
+    let edge = 1.0 - smoothstep(1.0 - 1.5 * d / G.wind.w, 1.0, sqrt(rr));
+    if (edge <= 0.0) { return vec4<f32>(0.0); }
+    return vec4<f32>(normalize(cross(dir, w) - dir * sqrt(max(1.0 - rr, 0.0))), edge);
+}
+
+// Cráteres en la esfera, por si el mapa se queda corto: inclinación 3D.
+fn crater_layer(p: vec3<f32>, seed: f32) -> vec3<f32> {
+    var g = vec3<f32>(0.0);
+    let c = floor(p - 0.5);
+    for (var k = 0; k < 8; k++) {
+        let q = c + vec3<f32>(f32(k & 1), f32((k >> 1u) & 1), f32((k >> 2u) & 1));
+        let h = hash31(q + seed);
+        if (h > 0.55) { continue; }
+        let o = q + 0.5 + 0.3 * (vec3<f32>(fract(h * 37.0), fract(h * 91.0), fract(h * 173.0)) - 0.5);
+        let r = 0.12 + 1.1 * h * h;
+        let d = p - o;
+        let x = length(d) / r;
+        if (x > 1.5 || x < 1e-3) { continue; }
+        g += d / (x * r) * select(-0.4 * (1.5 - x), 0.9 * x * x, x < 1.0);
+    }
+    return g;
+}
+
+fn moon_surface(n0: vec3<f32>, m3: mat3x3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    let md = G.orb.xyz;
+    let pole = m3 * vec3<f32>(0.0, 0.0, 1.0);
+    let east = normalize(cross(pole, md));
+    let north = cross(md, east);
+    let p = vec3<f32>(dot(n0, east), dot(n0, north), dot(n0, -md));
+    // El este lunar apunta al oeste del cielo.
+    let uv = vec2<f32>(0.5 + atan2(-p.x, p.z) / (2.0 * PI), 0.5 - asin(clamp(p.y, -1.0, 1.0)) / PI);
+    // Radios lunares que abarca un píxel.
+    let foot = max(G.orb.w - 1.0, 0.02) / G.wind.w;
+    let albedo = textureSampleLevel(moon_tex, moon_samp, uv, log2(max(foot * 2048.0 / (2.0 * PI), 1.0))).rgb;
+    var n = n0;
+    var relief = 1.0;
+    if (foot < 0.02) {
+        var g = vec3<f32>(0.0);
+        var f = 9.0;
+        for (var k = 0; k < 6; k++) {
+            let vis = 1.0 - smoothstep(0.12, 0.4, foot * f);
+            if (vis > 0.0) { g += crater_layer(p * f, f32(k) * 11.0) * vis; }
+            f *= 2.7;
+        }
+        let gw = east * g.x + north * g.y - md * g.z;
+        n = normalize(n0 - 0.20 * (gw - n0 * dot(gw, n0)));
+        // Con el Sol de frente no hay sombras: los bordes se notan por su brillo.
+        relief = clamp(1.0 + 1.1 * dot(n - n0, normalize(east + north)) , 0.5, 1.6);
+    }
+    let ndl = dot(n, G.sun_dir.xyz);
+    let lit = smoothstep(-0.02, 0.10, ndl) * (0.55 + 0.45 * sqrt(max(ndl, 0.0)));
+    // De cerca la exposición baja, para que se vea el relieve y no un foco.
+    let gain = mix(2.6, 9.0, smoothstep(4.0, 60.0, G.orb.w));
+    return albedo * (gain * lit * relief + vec3<f32>(0.004, 0.006, 0.009));
+}
+
+// La Tierra desde fuera: mares, tierras, nubes y el lado de noche con sus luces.
+fn earth_surface(n: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    let s = sin(G.site.x);
+    let c = cos(G.site.x);
+    let north = -n.z;
+    let z = s * n.y + c * north;
+    let x = c * n.y - s * north;
+    let lon = G.site.y + atan2(n.x, x);
+    let lat = asin(clamp(z, -1.0, 1.0));
+    let t = textureSampleLevel(earth_tex, moon_samp, vec2<f32>(fract(0.5 + lon / (2.0 * PI)), 0.5 - lat / PI), 0.0);
+    let q = vec3<f32>(cos(lat) * cos(lon), cos(lat) * sin(lon), z);
+    let cl = smoothstep(0.50, 0.72, fbm(q * 4.0 + vec3<f32>(fbm(q * 9.0), 0.0, 1.7) * 0.9) + 0.10 * fbm(q * 31.0));
+    let ndl = dot(n, G.sun_dir.xyz);
+    let day = smoothstep(-0.08, 0.25, ndl) * max(ndl, 0.03);
+    var surf = mix(t.rgb * t.rgb, vec3<f32>(0.8), cl);
+    let v = max(dot(n, -dir), 0.0);
+    // Brillo del Sol en el mar.
+    let glint = pow(max(dot(reflect(dir, n), G.sun_dir.xyz), 0.0), 60.0) * step(t.r, 0.2) * (1.0 - cl);
+    var col = surf * day * 2.6 + vec3<f32>(1.0, 0.9, 0.7) * glint * day * 0.8;
+    // Aire azul, más grueso hacia el borde.
+    col += vec3<f32>(0.10, 0.26, 0.65) * (0.10 + 0.9 * pow(1.0 - v, 3.0)) * smoothstep(-0.15, 0.4, ndl);
+    // De noche: luz de luna sobre nubes y hielos, y las ciudades.
+    col += surf * vec3<f32>(0.040, 0.050, 0.072) + vec3<f32>(1.0, 0.62, 0.28) * t.a * smoothstep(0.35, 0.75, fbm(q * 260.0)) * 1.6 * (1.0 - cl) * smoothstep(0.1, -0.1, ndl);
+    col += vec3<f32>(0.015, 0.045, 0.10) * pow(1.0 - v, 4.0);
+    return col;
+}
+
+fn with_earth(dir: vec3<f32>, behind: vec3<f32>) -> vec3<f32> {
+    let c = G.planet.xyz;
+    let w = cross(dir, c);
+    let rr = dot(w, w);
+    if (dot(dir, c) <= 0.0) { return behind; }
+    if (rr < 1.0) {
+        let n = normalize(cross(dir, w) - dir * sqrt(1.0 - rr));
+        return earth_surface(n, dir);
+    }
+    // Halo de la atmósfera sobre el borde.
+    let h = sqrt(rr) - 1.0;
+    let side = normalize(cross(dir, w));
+    let day = smoothstep(-0.25, 0.3, dot(side, G.sun_dir.xyz));
+    return behind + (vec3<f32>(0.10, 0.30, 0.85) * (0.10 + 1.8 * day)) * exp(-h * 220.0);
+}
+
+fn aurora(dir: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
+    let t = G.cam_pos.w;
+    var sum = vec3<f32>(0.0);
+    let jitter = fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715))));
+    for (var i = 0; i < 18; i++) {
+        // Alturas de 95 a 260 km; unidades de 100 km.
+        let k = (f32(i) + jitter) / 18.0;
+        let h = 0.95 + 1.65 * k;
+        let p = dir.xz * (h / (dir.y + 0.06));
+        let w = textureSampleLevel(noise_tex, rep_samp, p * 0.021 + vec2<f32>(t * 0.0006, 0.0), 0.0).rg - 0.5;
+        let q = p + w * 5.5;
+        // Pliegues: la línea donde el ruido cruza su valor medio.
+        let fold = textureSampleLevel(noise_tex, rep_samp, q * vec2<f32>(0.030, 0.075) + vec2<f32>(0.0, t * 0.0011), 0.0).r - 0.5;
+        let sheet = exp(-pow(fold * 34.0, 2.0));
+        let rays = 0.45 + 0.9 * textureSampleLevel(noise_tex, rep_samp, vec2<f32>(q.x * 0.55 + t * 0.006, q.y * 0.05), 0.0).g;
+        let tall = exp(-k * 3.2) * smoothstep(0.0, 0.08, k);
+        sum += mix(vec3<f32>(0.12, 1.0, 0.45), vec3<f32>(0.55, 0.18, 0.9), smoothstep(0.15, 0.8, k)) * sheet * rays * tall;
+    }
+    let far = length(dir.xz) / (dir.y + 0.06);
+    return sum * 0.055 * exp(-far * 0.055) * smoothstep(0.02, 0.14, dir.y);
+}
+
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let dir = view_dir(in.ndc);
@@ -68,31 +197,38 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
 
     let m3 = mat3x3<f32>(G.equ_to_world[0].xyz, G.equ_to_world[1].xyz, G.equ_to_world[2].xyz);
     col += milky_way(dir * m3) * ext;
+    let is_moon = G.world.y > 1.5;
+    let airless = select(0.0, 1.0, is_moon);
+    if (is_moon) { col = vec3<f32>(0.0); }
 
-    // Luna: esfera texturizada con el mapa real, iluminada por el sol (fase).
-    let md = G.moon_dir.xyz;
-    let rad = G.sun_dir.w;
-    let pole = m3 * vec3<f32>(0.0, 0.0, 1.0);
-    let east = normalize(cross(pole, md));
-    let north = cross(md, east);
-    let off = dir - md * dot(dir, md);
-    let px = dot(off, east) / rad;
-    let py = dot(off, north) / rad;
-    let rr = px * px + py * py;
-    let pz = sqrt(max(1.0 - rr, 0.0));
-    // El este lunar apunta al oeste del cielo.
-    let lon = atan2(-px, pz);
-    let lat = asin(clamp(py, -1.0, 1.0));
-    let uv = vec2<f32>(0.5 + lon / (2.0 * PI), 0.5 - lat / PI);
-    let albedo = textureSampleLevel(moon_tex, moon_samp, uv, log2(max(512.0 / (rad * G.wind.w), 1.0))).rgb;
-    let n = east * px + north * py - md * pz;
-    let ndl = dot(n, G.sun_dir.xyz);
-    let lit = smoothstep(-0.02, 0.10, ndl) * (0.55 + 0.45 * sqrt(max(ndl, 0.0)));
-    let edge = 1.0 - smoothstep(1.0 - 1.5 / (rad * G.wind.w), 1.0, sqrt(rr));
-    let in_disc = edge * step(0.0, dot(dir, md));
-    let earthshine = vec3<f32>(0.004, 0.006, 0.009);
-    let moon = (albedo * 9.0 * lit + albedo * earthshine) * ext;
-    col = mix(col, moon + sample_sky(dir) * 0.3, in_disc);
+    col *= 1.0 - G.world.z;
+    let space = max(G.world.z, airless);
+    col += milky_way(dir * m3) * space;
 
+    // Aurora: cortinas verdes que ondulan, con la punta violeta.
+    if (G.site.z > 0.0 && dir.y > 0.02 && G.world.z < 1.0) {
+        col += aurora(dir, in.pos.xy) * G.site.z * (1.0 - G.world.z) * horizon;
+    }
+
+    if (!is_moon) {
+        // La Luna, o su disco creciendo al acercarse.
+        let hit = orb(dir);
+        if (hit.w > 0.0) {
+            let ext_o = mix(ext, vec3<f32>(1.0), G.world.z);
+            col = mix(col, moon_surface(hit.xyz, m3, dir) * ext_o + sample_sky(dir) * 0.3, hit.w);
+        }
+        if (G.world.z > 0.0) { col = mix(col, with_earth(dir, col), min(G.world.z * 4.0, 1.0)); }
+    } else {
+        // En la Luna: cielo negro, el Sol pequeño y blanco, y la Tierra azul.
+        let sun = dot(dir, G.sun_dir.xyz);
+        col += vec3<f32>(1.0, 0.96, 0.9) * (60.0 * smoothstep(0.99992, 0.99996, sun) + 0.25 * pow(max(sun, 0.0), 900.0));
+        let hit = orb(dir);
+        if (hit.w > 0.0) { col = mix(col, earth_surface(hit.xyz, dir), hit.w); }
+        let rr = length(cross(dir, G.orb.xyz)) * G.orb.w;
+        if (rr > 1.0 && dot(dir, G.orb.xyz) > 0.0) {
+            let side = normalize(dir * dot(dir, G.orb.xyz) - G.orb.xyz);
+            col += vec3<f32>(0.10, 0.28, 0.75) * exp(-(rr - 1.0) * 28.0) * smoothstep(-0.3, 0.5, dot(side, G.sun_dir.xyz));
+        }
+    }
     return vec4<f32>(col, 1.0);
 }

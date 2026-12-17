@@ -9,13 +9,11 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2};
 use wgpu::util::DeviceExt;
 
-use crate::{astro::Sky, camera::Camera, noise, team::{SleighPose, Team}, terrain::Terrain, town::Town};
+use crate::{astro::Sky, camera::Camera, geo::{Projection, World, EARTH_RADIUS, MOON_RADIUS_M}, noise, space::Heavens, team::{SleighPose, Team}, terrain::Terrain, town::Town};
 
 pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const BLOOM_LEVELS: u32 = 6;
-/// La luna se dibuja más grande que la real (0.26° de radio), como en el cine.
-const MOON_RADIUS: f32 = 0.004_52;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -29,6 +27,10 @@ struct Globals {
     resolution: [f32; 4],
     wind: [f32; 4],
     cloud: [f32; 4],
+    world: [f32; 4],
+    orb: [f32; 4],
+    planet: [f32; 4],
+    site: [f32; 4],
 }
 
 pub struct FrameParams<'a> {
@@ -42,7 +44,7 @@ pub struct FrameParams<'a> {
     pub cloud_steps: u32,
     /// Desplazamiento acumulado del viento, en metros.
     pub wind: Vec2,
-    pub moon_scale: f32,
+    pub heavens: &'a Heavens,
     /// Base y cima de la capa de nubes, metros sobre el nivel del mar.
     pub cloud_layer: (f32, f32),
 }
@@ -63,6 +65,7 @@ struct Targets {
 
 struct Layouts {
     single: wgpu::BindGroupLayout,
+    orbs: wgpu::BindGroupLayout,
     clouds: wgpu::BindGroupLayout,
     post: wgpu::BindGroupLayout,
 }
@@ -74,6 +77,10 @@ pub struct Renderer {
     lut_bind: wgpu::BindGroup,
     scene_bind: wgpu::BindGroup,
     moon_bind: wgpu::BindGroup,
+    earth_tex: wgpu::Texture,
+    globe: std::sync::mpsc::Receiver<Vec<u8>>,
+    /// Demasiado alto para el terreno por teselas.
+    pub outer: bool,
     layouts: Layouts,
     clamp_samp: wgpu::Sampler,
     noise_base: wgpu::TextureView,
@@ -367,7 +374,7 @@ fn moon_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<wg
 }
 
 impl Renderer {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, out_format: wgpu::TextureFormat, width: u32, height: u32, lat: f64, lon: f64) -> anyhow::Result<Self> {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, out_format: wgpu::TextureFormat, width: u32, height: u32, proj: Projection) -> anyhow::Result<Self> {
         use wgpu::{AddressMode::*, TextureViewDimension as Dim};
 
         let globals_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -386,6 +393,7 @@ impl Renderer {
         let scene_layout = layout(device, "escena", &[l_uniform(0), l_tex(1, Dim::D2, false), l_tex(2, Dim::D2, false), l_samp(3), l_tex(4, Dim::D2, false), l_samp(5)]);
         let layouts = Layouts {
             single: layout(device, "una textura", &[l_tex(0, Dim::D2, false), l_samp(1)]),
+            orbs: layout(device, "astros", &[l_tex(0, Dim::D2, false), l_samp(1), l_tex(2, Dim::D2, false)]),
             clouds: layout(device, "nubes", &[l_tex(0, Dim::D3, false), l_tex(1, Dim::D3, false), l_tex(2, Dim::D2, true)]),
             post: layout(device, "post", &[l_tex(0, Dim::D2, false), l_tex(1, Dim::D2, false), l_samp(2)]),
         };
@@ -419,7 +427,15 @@ impl Renderer {
         ]);
 
         let moon_view = moon_texture(device, queue)?;
-        let moon_bind = bind(device, "luna", &layouts.single, &[tex_view(&moon_view), wgpu::BindingResource::Sampler(&clamp_samp)]);
+        let earth_tex = texture(device, TexSpec { label: "Tierra", size: (1024, 512, 1), format: wgpu::TextureFormat::Rgba8Unorm, mips: 1, usage: SAMPLED });
+        // Mientras llega el mapa, un océano.
+        upload(queue, &earth_tex, 0, (1024, 512, 1), 4, &[26u8, 48, 77, 0].repeat(1024 * 512));
+        let (globe_tx, globe) = std::sync::mpsc::channel();
+        std::thread::spawn(move || match crate::terrain::build::globe() {
+            Ok(px) => drop(globe_tx.send(px)),
+            Err(e) => log::debug!("sin mapa de la Tierra entera: {e:#}"),
+        });
+        let moon_bind = bind(device, "luna", &layouts.orbs, &[tex_view(&moon_view), wgpu::BindingResource::Sampler(&rep_samp), tex_view(&earth_tex.create_view(&Default::default()))]);
 
         // Ruido 3D de nubes.
         let t0 = std::time::Instant::now();
@@ -445,7 +461,7 @@ impl Renderer {
         use wgpu::CompareFunction::GreaterEqual;
         let trans_pipeline = pipeline(device, fullscreen("lut_trans", &[], &m_trans, HDR_FORMAT));
         let skyview_pipeline = pipeline(device, fullscreen("lut_sky", &[&lut_layout], &m_skyview, HDR_FORMAT));
-        let sky_pipeline = pipeline(device, PipeSpec { depth: Some((false, GreaterEqual)), ..fullscreen("sky", &[&scene_layout, &layouts.single], &m_sky, HDR_FORMAT) });
+        let sky_pipeline = pipeline(device, PipeSpec { depth: Some((false, GreaterEqual)), ..fullscreen("sky", &[&scene_layout, &layouts.orbs], &m_sky, HDR_FORMAT) });
         let star_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x3];
         let stars_pipeline = pipeline(device, PipeSpec {
             depth: Some((false, GreaterEqual)),
@@ -491,9 +507,9 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let terrain = Terrain::new(device, &scene_layout, lat, lon);
+        let terrain = Terrain::new(device, &scene_layout, proj);
         let team = Team::new(device, queue, &scene_layout);
-        let town = Town::new(device, &scene_layout, lat, lon);
+        let town = Town::new(device, &scene_layout, proj);
 
         let targets = Self::make_targets(device, &layouts, &clamp_samp, &noise_base, &noise_detail, width, height);
         Ok(Self {
@@ -503,6 +519,9 @@ impl Renderer {
             lut_bind,
             scene_bind,
             moon_bind,
+            earth_tex,
+            globe,
+            outer: false,
             layouts,
             clamp_samp,
             noise_base,
@@ -581,9 +600,9 @@ impl Renderer {
     }
 
     /// Cambia el origen del mundo: terreno y poblaciones empiezan de cero allí.
-    pub fn relocate(&mut self, device: &wgpu::Device, lat: f64, lon: f64) {
-        self.terrain = Terrain::new(device, &self.scene_layout, lat, lon);
-        self.town = Town::new(device, &self.scene_layout, lat, lon);
+    pub fn relocate(&mut self, device: &wgpu::Device, proj: Projection) {
+        self.terrain = Terrain::new(device, &self.scene_layout, proj);
+        self.town = Town::new(device, &self.scene_layout, proj);
     }
 
     /// Geometría del letrero para el próximo cuadro.
@@ -603,6 +622,12 @@ impl Renderer {
 
     /// Avanza la carga del terreno para la posición actual de la cámara.
     pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera: &Camera) {
+        if let Ok(px) = self.globe.try_recv() {
+            upload(queue, &self.earth_tex, 0, (1024, 512, 1), 4, &px);
+        }
+        if self.outer {
+            return;
+        }
         let aspect = self.width as f32 / self.height as f32;
         self.terrain.update(device, queue, camera.pos, camera.view_proj_relative(aspect));
         self.town.update(device, queue, camera.pos, camera.view_proj_relative(aspect));
@@ -636,16 +661,21 @@ impl Renderer {
         let aspect = self.width as f32 / self.height as f32;
         let view_proj: Mat4 = camera.view_proj_relative(aspect);
         let px_per_rad = self.height as f32 / (2.0 * (camera.fov_y * 0.5).tan());
+        let h = frame.heavens;
         let globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             equ_to_world: Mat4::from_mat3(frame.sky.equ_to_world).to_cols_array_2d(),
             cam_pos: camera.pos.as_vec3().extend(frame.time).to_array(),
             moon_dir: frame.sky.moon_dir.normalize().extend(frame.exposure).to_array(),
-            sun_dir: frame.sky.sun_dir.normalize().extend(MOON_RADIUS * frame.moon_scale).to_array(),
+            sun_dir: frame.sky.sun_dir.normalize().extend(0.0).to_array(),
             resolution: [self.width as f32, self.height as f32, frame.cloud_cover, frame.cloud_steps as f32],
             wind: [frame.wind.x, frame.wind.y, frame.frame as f32, px_per_rad],
             cloud: [frame.cloud_layer.0, frame.cloud_layer.1, self.climate.0, self.climate.1],
+            world: [if h.world == World::Moon { MOON_RADIUS_M } else { EARTH_RADIUS } as f32, h.world as u32 as f32, h.space, h.fade],
+            orb: h.orb.extend(h.orb_dist).to_array(),
+            planet: h.planet.extend(0.0).to_array(),
+            site: [h.lat, h.lon, h.aurora, 0.0],
         };
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         let t = &self.targets;
@@ -661,15 +691,19 @@ impl Renderer {
             pass.set_bind_group(0, &self.scene_bind, &[]);
             // De cerca a lejos, y el cielo solo donde nada lo tapa.
             self.team.draw(&mut pass);
-            self.town.draw(&mut pass);
-            self.terrain.draw(&mut pass);
+            if !self.outer {
+                self.town.draw(&mut pass);
+                self.terrain.draw(&mut pass);
+            }
             pass.set_bind_group(1, &self.moon_bind, &[]);
             pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
             pass.set_pipeline(&self.stars_pipeline);
             pass.set_vertex_buffer(0, self.stars_buf.slice(..));
             pass.draw(0..4, 0..self.star_count);
-            self.town.draw_effects(&mut pass);
+            if !self.outer {
+                self.town.draw_effects(&mut pass);
+            }
             self.team.draw_panel(&mut pass);
         }
         {

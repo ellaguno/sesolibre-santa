@@ -18,7 +18,7 @@ use glam::{DVec3, Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    geo::{Projection, TileKey, EARTH_RADIUS},
+    geo::{Projection, TileKey, World},
     renderer::{bind, fullscreen, l_samp, l_tex, l_uniform, layout, pipeline, shader, tex_view, texture, upload, PipeSpec, TexSpec, HDR_FORMAT},
 };
 use build::{TileData, TreeCell, MAX_ZOOM, TEX};
@@ -72,7 +72,9 @@ pub struct Terrain {
     proj: Projection,
     tiles: HashMap<TileKey, Slot>,
     jobs: mpsc::Sender<TileKey>,
-    done: mpsc::Receiver<TileData>,
+    done: mpsc::Receiver<Result<Box<TileData>, TileKey>>,
+    /// Por dónde anda la cámara, para no construir lo que ya quedó atrás.
+    whereabouts: Arc<Mutex<(f64, f64)>>,
     ready_queue: VecDeque<TileData>,
     loading: usize,
     frame: u64,
@@ -111,22 +113,36 @@ fn tree_mesh(conifer: &[(f32, f32)], deciduous: &[(f32, f32)], segments: usize, 
 }
 
 impl Terrain {
-    pub fn new(device: &wgpu::Device, scene_layout: &wgpu::BindGroupLayout, lat: f64, lon: f64) -> Self {
-        let proj = Projection::new(lat, lon);
+    pub fn new(device: &wgpu::Device, scene_layout: &wgpu::BindGroupLayout, proj: Projection) -> Self {
 
         // Hilos de trabajo: comparten la cola de pedidos.
         let (jobs, job_rx) = mpsc::channel::<TileKey>();
-        let (done_tx, done) = mpsc::channel::<TileData>();
+        let (done_tx, done) = mpsc::channel();
+        let whereabouts = Arc::new(Mutex::new((0.0, 0.0)));
         let job_rx = Arc::new(Mutex::new(job_rx));
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2)).clamp(2, 8);
         for _ in 0..workers {
-            let (job_rx, done_tx) = (job_rx.clone(), done_tx.clone());
+            let (job_rx, done_tx, whereabouts) = (job_rx.clone(), done_tx.clone(), whereabouts.clone());
             std::thread::spawn(move || loop {
                 let Ok(key) = job_rx.lock().unwrap().recv() else { break };
+                let (cx, cz) = *whereabouts.lock().unwrap();
+                let (x0, z0, size) = proj.tile_bounds(key);
+                if key.z > ROOT_ZOOM && (x0 + size * 0.5 - cx).hypot(z0 + size * 0.5 - cz) > size * 6.0 {
+                    if done_tx.send(Err(key)).is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                if proj.world != World::Earth {
+                    if done_tx.send(Ok(Box::new(build::build(key, &proj, None, None)))).is_err() {
+                        break;
+                    }
+                    continue;
+                }
                 let png = fetch::terrarium(key).map_err(|e| crate::offline_notice(&format!("relieve {key:?}: {e:#}"))).ok();
                 // Cobertura real del suelo (bosques, zonas urbanas) desde el mapa vectorial.
                 let map = (key.z >= build::MAP_MIN_ZOOM).then(|| crate::vector::fetch(key).map_err(|e| crate::offline_notice(&format!("mapa {key:?}: {e:#}"))).ok()).flatten();
-                if done_tx.send(build::build(key, &proj, png.as_deref(), map.as_deref())).is_err() {
+                if done_tx.send(Ok(Box::new(build::build(key, &proj, png.as_deref(), map.as_deref())))).is_err() {
                     break;
                 }
             });
@@ -194,6 +210,7 @@ impl Terrain {
             tiles: HashMap::new(),
             jobs,
             done,
+            whereabouts,
             ready_queue: VecDeque::new(),
             loading: 0,
             frame: 0,
@@ -349,7 +366,16 @@ impl Terrain {
     /// Recibe teselas terminadas, elige las visibles y prepara sus datos por cuadro.
     pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, cam: DVec3, view_proj: Mat4) {
         self.frame += 1;
-        self.ready_queue.extend(self.done.try_iter());
+        *self.whereabouts.lock().unwrap() = (cam.x, cam.z);
+        for r in self.done.try_iter() {
+            match r {
+                Ok(d) => self.ready_queue.push_back(*d),
+                Err(key) => {
+                    self.tiles.remove(&key);
+                    self.loading -= 1;
+                }
+            }
+        }
         for _ in 0..UPLOADS_PER_FRAME {
             let Some(d) = self.ready_queue.pop_front() else { break };
             self.upload(device, queue, d);
@@ -386,7 +412,7 @@ impl Terrain {
             let half = t.size * 0.5;
             // La curvatura hunde lo lejano: la caja se alarga hacia abajo.
             let far = Vec3::new(off.x.abs() + half, 0.0, off.z.abs() + half).length();
-            let drop = far * far / (2.0 * EARTH_RADIUS as f32);
+            let drop = far * far / (2.0 * self.proj.radius() as f32);
             let mid = Vec3::new(off.x, off.y + (t.min_h + t.max_h) * 0.5 - drop * 0.5, off.z);
             let ext = Vec3::new(half, (t.max_h - t.min_h) * 0.5 + drop * 0.5 + 30.0, half);
             if !sphere_visible(mid, ext.length()) {
@@ -396,7 +422,7 @@ impl Terrain {
             visible.push(key);
             for cell in &t.cells {
                 let c = off + cell.center;
-                let c = Vec3::new(c.x, c.y - (c.x * c.x + c.z * c.z) / (2.0 * EARTH_RADIUS as f32), c.z);
+                let c = Vec3::new(c.x, c.y - (c.x * c.x + c.z * c.z) / (2.0 * self.proj.radius() as f32), c.z);
                 let d = c.length();
                 if d - cell.radius < TREE_RANGE && sphere_visible(c, cell.radius) {
                     self.draw_trees.push(TreeDraw { key, first: cell.first, count: cell.count, near: d - cell.radius < TREE_NEAR });

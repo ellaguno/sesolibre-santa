@@ -1,13 +1,21 @@
 # Trineo nocturno
 
+*[English below](#night-sleigh)*
+
 Un vuelo de Nochebuena en el trineo de Santa, en primera persona, sobre ciudades
 y montañas reales. Todo está programado: el motor gráfico, los renos, la música y
 las ciudades se generan en el momento, sin motores de juego. La única excepción es la
 figura de Santa de la vista lateral, una imagen hecha con IA generativa.
 
+- Arranca en la aldea de Santa en el Polo Norte, con elfos, taller y auroras, y un menú
+  para elegir qué hacer y a dónde ir.
 - Cielo con las estrellas y la luna en su posición real para la fecha y el lugar.
 - Relieve, calles y edificios del mundo entero, a partir de mapas abiertos.
-- Tráfico, semáforos, ventanas encendidas, luces navideñas y regalos que entran solos
+- Se puede subir al espacio, ver la Tierra completa, llegar a la Luna y posarse entre
+  sus cráteres.
+- Casas y edificios de ocho estilos, con cortinas, persianas, balcones, escaparates y
+  habitaciones que se ven por dentro.
+- Tráfico, semáforos, luces navideñas y regalos que entran solos
   por las chimeneas.
 - Piloto automático que reparte, vuela rasante, sube sobre las nubes, aterriza y viaja
   al siguiente pueblo; o vuelo manual.
@@ -44,7 +52,7 @@ guardados. Sin internet funciona con relieve inventado y sin poblaciones.
 Casi todo se maneja también con clics en el tablero del trineo: el letrero del lugar o
 la brújula abren los destinos, el letrero de la derecha pasa a la siguiente rutina, los
 foquitos prenden y apagan el piloto y la música, el velocímetro fija la velocidad, y
-hay botones de ayuda, vista y pantalla completa.
+hay botones de ayuda, vista, pantalla completa y aterrizar.
 
 | Tecla | Acción |
 |---|---|
@@ -54,21 +62,29 @@ hay botones de ayuda, vista y pantalla completa.
 | `B` | música sí / no |
 | `A` `D` o `←` `→` | girar |
 | `W` `S` o `↑` `↓` | picar / subir |
-| `R` `F` | acelerar / frenar |
+| `R` `F` | acelerar / frenar: cuanto más alto, más corre, casi sin límite |
+| `L` | aterrizar aquí mismo; en tierra, despegar |
 | `Shift` | turbo |
 | `V` | cambiar de vista (el tablero solo se lee desde el asiento) |
 | `H` | ayuda y datos en pantalla |
 | `F11` | pantalla completa (también al maximizar la ventana) |
-| `Esc` | salir |
+| `Esc` | menú: continuar, destinos, viaje a la Luna, idioma, música, salir |
 
-Para aterrizar, baje despacio hasta la nieve; para despegar, acelere con `R` y tire con `S`.
+Se puede tocar el suelo o un tejado a cualquier velocidad: el trineo se posa ahí. Si choca
+contra un edificio se detiene y baja a la calle. Para despegar basta `L` o `S`.
+
+Para ir a la Luna, elija *Viaje a la Luna* en el menú o apúntele y acelere con `R`. Para
+volver, suba desde ella o elija un destino.
+
+Los textos salen en español o en inglés según el idioma del sistema; se cambia en el menú
+o con `--lang es` / `--lang en`.
 
 ## Opciones
 
 `trineo --help` las lista todas. Algunas:
 
 ```bash
-trineo --goto Praga
+trineo --goto Praga      # también polo y luna
 trineo --utc 2026-12-24T23:00 --lat 19.43 --lon -99.13
 trineo --quality baja
 trineo --video vuelo.mp4 --seconds 60 --size 1920x1080   # necesita ffmpeg
@@ -76,6 +92,15 @@ trineo --video vuelo.mp4 --seconds 60 --size 1920x1080   # necesita ffmpeg
 
 Los videos salen sin letrero; al publicarlos, acredite el mapa
 («© colaboradores de OpenStreetMap») o añada `--hud`, que lo muestra.
+
+## Night Sleigh
+
+A first-person Christmas Eve flight in Santa's sleigh over real cities and mountains, with
+its own renderer. It starts at Santa's village at the North Pole; from the menu you can start
+delivering, pick a destination or fly to the Moon. The game follows your system language
+(`--lang en` forces English). Keys: arrows or `WASD` fly, `R`/`F` speed, `L` land or take off,
+`P` autopilot, `M` destinations, `V` view, `H` help, `F11` full screen, `Esc` menu. Builds for
+Windows, macOS and Linux are under **Releases**.
 
 ## Compilar
 

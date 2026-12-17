@@ -7,7 +7,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Vec3};
 
-use crate::geo::{Projection, TileKey};
+use crate::geo::{Projection, TileKey, World};
 
 /// Celdas por lado de la malla de una tesela.
 pub const GRID: usize = 128;
@@ -167,6 +167,78 @@ fn offline_height(x: f64, z: f64) -> f32 {
     300.0 + broad * 900.0 + ridge * ridge * 1500.0 * broad
 }
 
+/// Centro de la aldea del Polo, al oeste de donde espera el trineo.
+pub const VILLAGE: (f64, f64) = (-58.0, 0.0);
+
+/// Hielo del Polo: un llano alrededor de la aldea y montañas heladas detrás.
+fn pole_height(x: f64, z: f64) -> f32 {
+    let r = (x - VILLAGE.0).hypot(z - VILLAGE.1) as f32;
+    let out = smoothstep(210.0, 900.0, r);
+    let dunes = (fbm(x / 420.0, z / 420.0, 4, 211) - 0.5) * 26.0 + (fbm(x / 60.0, z / 90.0, 3, 223) - 0.5) * 3.0;
+    let ridge = 1.0 - (fbm(x / 5200.0, z / 5200.0, 6, 231) * 2.0 - 1.0).abs();
+    let wall = smoothstep(1500.0, 7000.0, r) * ridge * ridge * ridge * 1500.0;
+    12.0 + dunes * out + wall
+}
+
+/// Cráteres de un tamaño: (altura) sumando los de las celdas vecinas.
+fn craters(x: f64, z: f64, cell: f64, depth: f32, seed: u32) -> f32 {
+    let (cx, cz) = ((x / cell).floor(), (z / cell).floor());
+    let mut h = 0.0;
+    for j in -1..=1 {
+        for i in -1..=1 {
+            let (a, b) = (cx as i32 + i, cz as i32 + j);
+            if hash2(a, b, seed) > 0.62 {
+                continue;
+            }
+            let (px, pz) = ((a as f64 + 0.2 + 0.6 * hash2(a, b, seed + 1) as f64) * cell, (b as f64 + 0.2 + 0.6 * hash2(a, b, seed + 2) as f64) * cell);
+            let r = cell as f32 * (0.18 + 0.30 * hash2(a, b, seed + 3).powi(2));
+            let d = (x - px).hypot(z - pz) as f32 / r;
+            if d > 2.4 {
+                continue;
+            }
+            // Fondo plano, pared empinada, borde levantado y manto alrededor.
+            let bowl = if d < 1.0 { -(1.0 - smoothstep(0.35, 1.0, d)) } else { 0.0 };
+            let rim = 0.26 * (-((d - 1.0) / if d < 1.0 { 0.16 } else { 0.42 }).powi(2)).exp();
+            let peak = if cell > 5000.0 { 0.34 * (-(d / 0.16).powi(2)).exp() } else { 0.0 };
+            h += (bowl + rim + peak) * r * depth;
+        }
+    }
+    h
+}
+
+fn moon_height(x: f64, z: f64) -> f32 {
+    // Un borde un poco ondulado: ningún cráter es un círculo perfecto.
+    let (wx, wz) = (x + (fbm(x / 900.0, z / 900.0, 3, 301) as f64 - 0.5) * 260.0, z + (fbm(x / 900.0, z / 900.0, 3, 307) as f64 - 0.5) * 260.0);
+    let mut h = 2500.0 + (fbm(x / 30_000.0, z / 30_000.0, 5, 311) - 0.5) * 2600.0 + (fbm(x / 1300.0, z / 1300.0, 4, 317) - 0.5) * 70.0;
+    for (k, (cell, depth)) in [(52_000.0, 0.10), (21_000.0, 0.14), (8_000.0, 0.20), (2_900.0, 0.24), (1_050.0, 0.26), (380.0, 0.26), (140.0, 0.24)].into_iter().enumerate() {
+        h += craters(wx, wz, cell, depth, 401 + k as u32 * 17);
+    }
+    h
+}
+
+/// Relieve de los mundos sin mapa, o de relleno si faltan los datos.
+fn invented(world: World, x: f64, z: f64) -> f32 {
+    match world {
+        World::Earth => offline_height(x, z),
+        World::Pole => pole_height(x, z),
+        World::Moon => moon_height(x, z),
+    }
+}
+
+fn invented_forest(world: World, x: f64, z: f64, h: f32, slope: f32) -> f32 {
+    match world {
+        World::Earth => forest_density(x, z, h, slope),
+        World::Pole => {
+            let r = (x - VILLAGE.0).hypot(z - VILLAGE.1) as f32;
+            // Pinar nevado en torno a la aldea, abierto hacia donde sale el trineo.
+            let ring = smoothstep(135.0, 190.0, r) * (1.0 - smoothstep(1100.0, 2100.0, r));
+            let lane = smoothstep(16.0, 34.0, (x as f32).abs()) ;
+            ring * lane * smoothstep(0.36, 0.56, fbm(x / 170.0, z / 170.0, 3, 241)) * (1.0 - smoothstep(0.5, 0.9, slope)) * 0.75
+        }
+        World::Moon => 0.0,
+    }
+}
+
 fn decode(png_bytes: &[u8]) -> anyhow::Result<Vec<f32>> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png_bytes)).read_info()?;
     let mut buf = vec![0u8; reader.output_buffer_size().ok_or_else(|| anyhow::anyhow!("tesela demasiado grande"))?];
@@ -206,7 +278,7 @@ pub fn build(key: TileKey, proj: &Projection, png: Option<&[u8]>, map: Option<&[
         (0..TEX * TEX)
             .map(|i| {
                 let (x, z) = world((i % TEX) as f32, (i / TEX) as f32);
-                offline_height(x, z)
+                invented(proj.world, x, z)
             })
             .collect()
     });
@@ -250,12 +322,16 @@ pub fn build(key: TileKey, proj: &Projection, png: Option<&[u8]>, map: Option<&[
                     let edge = smoothstep(0.25, 0.5, fbm(wx / 120.0, wz / 120.0, 3, 31));
                     c[y * TEX + x] * (0.8 + 0.2 * edge) * (1.0 - smoothstep(0.9, 1.3, slope)) * (1.0 - smoothstep(1950.0, 2250.0, h))
                 }
-                None => forest_density(wx, wz, h, slope),
+                None => invented_forest(proj.world, wx, wz, h, slope),
             };
             forest[y * TEX + x] = f;
             // Oclusión 0 = agua (ríos y lagos del mapa); la tierra nunca baja de 0.3.
-            let wet = cover.as_ref().is_some_and(|(_, w)| w[y * TEX + x] > 0.5);
-            let ao = if wet { 0.0 } else { (1.0 - (mean(x, y) - h) / (R as f32 * px_m) * 1.4).clamp(0.3, 1.0) };
+            // La orilla se promedia con los vecinos para que no salga en escalones.
+            let wet = cover.as_ref().map_or(0.0, |(_, w)| {
+                let near = |k: usize, d: usize| (k + d).saturating_sub(1).min(TEX - 1);
+                (0..9).map(|k| w[near(y, k / 3) * TEX + near(x, k % 3)] * [0.25, 0.5, 0.25][k / 3] * [0.25, 0.5, 0.25][k % 3]).sum::<f32>()
+            });
+            let ao = (1.0 - (mean(x, y) - h) / (R as f32 * px_m) * 1.4).clamp(0.3, 1.0) * (1.0 - smoothstep(0.15, 0.85, wet));
             let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
             texture[(y * TEX + x) * 4..][..4].copy_from_slice(&[q(n.x * 0.5 + 0.5), q(n.z * 0.5 + 0.5), q(f), q(ao)]);
         }
@@ -282,7 +358,7 @@ pub fn build(key: TileKey, proj: &Projection, png: Option<&[u8]>, map: Option<&[
         verts.push(vertex(GRID, k, skirt));
     }
 
-    let (trees, cells) = if key.z == MAX_ZOOM { plant(key, &heights, &forest, x0, z0, size as f32) } else { (Vec::new(), Vec::new()) };
+    let (trees, cells) = if key.z == MAX_ZOOM { plant(proj.world, key, &heights, &forest, x0, z0, size as f32) } else { (Vec::new(), Vec::new()) };
 
     TileData { key, origin, size: size as f32, heights, min_h, max_h, verts, texture, trees, cells }
 }
@@ -299,8 +375,9 @@ impl HeightField {
     pub fn load(key: TileKey, proj: &Projection) -> Self {
         let (x0, z0, size) = proj.tile_bounds(key);
         let px_m = size / TEX as f64;
-        let heights = super::fetch::terrarium(key).ok().and_then(|b| decode(&b).ok()).unwrap_or_else(|| {
-            (0..TEX * TEX).map(|i| offline_height(x0 + ((i % TEX) as f64 + 0.5) * px_m, z0 + ((i / TEX) as f64 + 0.5) * px_m)).collect()
+        let png = if proj.world == World::Earth { super::fetch::terrarium(key).ok() } else { None };
+        let heights = png.and_then(|b| decode(&b).ok()).unwrap_or_else(|| {
+            (0..TEX * TEX).map(|i| invented(proj.world, x0 + ((i % TEX) as f64 + 0.5) * px_m, z0 + ((i / TEX) as f64 + 0.5) * px_m)).collect()
         });
         Self { x0, z0, size, heights }
     }
@@ -320,6 +397,54 @@ impl HeightField {
             h11 + (h01 - h11) * (1.0 - fx) + (h10 - h11) * (1.0 - fy)
         }
     }
+}
+
+/// La Tierra entera, 1024×512 en latitud y longitud, para verla desde el
+/// espacio: rgb el color de mares, tierras y hielos.
+pub fn globe() -> anyhow::Result<Vec<u8>> {
+    const Z: u8 = 2;
+    let mut tiles = Vec::new();
+    for y in 0..4 {
+        for x in 0..4 {
+            tiles.push(decode(&super::fetch::terrarium(TileKey { z: Z, x, y })?)?);
+        }
+    }
+    let (w, h) = (1024usize, 512usize);
+    let mut out = Vec::with_capacity(w * h * 4);
+    let december = crate::astro::unix_from_civil(2026, 12, 24, 12, 0);
+    for j in 0..h {
+        let lat = 90.0 - (j as f64 + 0.5) * 180.0 / h as f64;
+        let phi = lat.clamp(-85.0, 85.0).to_radians();
+        let v = (1.0 - (phi.tan() + 1.0 / phi.cos()).ln() / std::f64::consts::PI) * 0.5 * 1024.0;
+        for i in 0..w {
+            let lon = (i as f64 + 0.5) * 360.0 / w as f64 - 180.0;
+            let (px, py) = (i, (v as usize).min(1023));
+            let height = tiles[py / 256 * 4 + px / 256][py % 256 * 256 + px % 256];
+            let t = crate::climate::sea_level_temp(lat, lon, december) as f32 - height.max(0.0) * 5.5e-3;
+            let r = fbm(i as f64 / 23.0, j as f64 / 23.0, 4, 501);
+            let sea = height <= 0.0 && lat > -78.0;
+            let c = if sea {
+                let ice = smoothstep(-9.0, -15.0, t);
+                Vec3::new(0.010, 0.035, 0.090).lerp(Vec3::new(0.75, 0.80, 0.86), ice)
+            } else {
+                // Verde cerca del ecuador y en lo templado; ocre en los desiertos.
+                let dry = smoothstep(0.20, 0.75, (-((lat.abs() - 24.0) / 9.0).powi(2)).exp() as f32 * (0.55 + 0.9 * r));
+                let green = Vec3::new(0.055, 0.105, 0.040).lerp(Vec3::new(0.10, 0.105, 0.055), r);
+                let land = green.lerp(Vec3::new(0.40, 0.29, 0.17), dry);
+                land.lerp(Vec3::new(0.82, 0.85, 0.90), smoothstep(1.0, -6.0, t + (r - 0.5) * 6.0))
+            };
+            let q = |v: f32| (v.clamp(0.0, 1.0).sqrt() * 255.0 + 0.5) as u8;
+            out.extend([q(c.x), q(c.y), q(c.z), 0]);
+        }
+    }
+    // Luces de ciudades en el canal alfa.
+    for (_, lat, lon) in crate::places::WORLD {
+        let (x, y) = (((lon + 180.0) / 360.0 * w as f64) as usize, ((90.0 - lat) / 180.0 * h as f64) as usize);
+        for (dx, dy, a) in [(0usize, 0usize, 255u8), (1, 0, 120), (0, 1, 120), (1, 1, 60)] {
+            out[(((y + dy).min(h - 1)) * w + (x + dx) % w) * 4 + 3] = a;
+        }
+    }
+    Ok(out)
 }
 
 /// Índices compartidos por todas las teselas (rejilla + faldones).
@@ -349,7 +474,7 @@ pub fn indices() -> Vec<u16> {
     idx
 }
 
-fn plant(key: TileKey, heights: &[f32], forest: &[f32], x0: f64, z0: f64, size: f32) -> (Vec<TreeInstance>, Vec<TreeCell>) {
+fn plant(world: World, key: TileKey, heights: &[f32], forest: &[f32], x0: f64, z0: f64, size: f32) -> (Vec<TreeInstance>, Vec<TreeCell>) {
     let per_side = (size / TREE_SPACING) as usize;
     let per_cell = per_side.div_ceil(CELLS);
     let step = size / per_side as f32;
@@ -377,7 +502,7 @@ fn plant(key: TileKey, heights: &[f32], forest: &[f32], x0: f64, z0: f64, size: 
                     let deciduous = (1.0 - smoothstep(750.0, 1250.0, h)) * 0.6 + mix * 0.5;
                     let larch = smoothstep(1300.0, 1750.0, h) * 0.4 + mix * 0.3;
                     let pick = r(4);
-                    let species = if pick < deciduous {
+                    let species = if pick < deciduous && world == World::Earth {
                         DECIDUOUS
                     } else if pick > 1.0 - larch {
                         LARCH

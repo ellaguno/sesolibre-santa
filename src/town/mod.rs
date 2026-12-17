@@ -16,7 +16,7 @@ use glam::{DVec3, Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    geo::{Projection, TileKey, EARTH_RADIUS},
+    geo::{Projection, TileKey, World, EARTH_RADIUS},
     renderer::{fullscreen, l_uniform, layout, pipeline, shader, PipeSpec, ADDITIVE, HDR_FORMAT},
     team::SleighPose,
     vector,
@@ -47,6 +47,7 @@ struct Tile {
     ends: HashMap<(i32, i32), Vec<(u32, bool)>>,
     chimneys: Vec<Vec3>,
     blocked: Vec<u8>,
+    roofs: build::Roofs,
     last_used: u64,
 }
 
@@ -59,7 +60,8 @@ pub struct Town {
     proj: Projection,
     tiles: HashMap<TileKey, Slot>,
     jobs: mpsc::Sender<TileKey>,
-    done: mpsc::Receiver<TownData>,
+    done: mpsc::Receiver<Result<Box<TownData>, TileKey>>,
+    whereabouts: Arc<Mutex<(f64, f64)>>,
     ready_queue: VecDeque<TownData>,
     loading: usize,
     frame: u64,
@@ -75,18 +77,27 @@ pub struct Town {
 }
 
 impl Town {
-    pub fn new(device: &wgpu::Device, scene_layout: &wgpu::BindGroupLayout, lat: f64, lon: f64) -> Self {
-        let proj = Projection::new(lat, lon);
+    pub fn new(device: &wgpu::Device, scene_layout: &wgpu::BindGroupLayout, proj: Projection) -> Self {
         let (jobs, job_rx) = mpsc::channel::<TileKey>();
-        let (done_tx, done) = mpsc::channel::<TownData>();
+        let (done_tx, done) = mpsc::channel();
+        let whereabouts = Arc::new(Mutex::new((0.0, 0.0)));
         let job_rx = Arc::new(Mutex::new(job_rx));
         for _ in 0..4 {
-            let (job_rx, done_tx) = (job_rx.clone(), done_tx.clone());
+            let (job_rx, done_tx, whereabouts) = (job_rx.clone(), done_tx.clone(), whereabouts.clone());
             std::thread::spawn(move || loop {
                 let Ok(key) = job_rx.lock().unwrap().recv() else { break };
+                let (cx, cz) = *whereabouts.lock().unwrap();
+                let (x0, z0, size) = proj.tile_bounds(key);
+                let reach = size + if key.z == FAR_ZOOM { FAR_RADIUS + 2000.0 } else { NEAR_RADIUS + 3500.0 };
+                if (x0 + size * 0.5 - cx).hypot(z0 + size * 0.5 - cz) > reach {
+                    if done_tx.send(Err(key)).is_err() {
+                        break;
+                    }
+                    continue;
+                }
                 // Sin mapa (sin red ni caché) la tesela queda vacía.
-                let bytes = vector::fetch(key).map_err(|e| crate::offline_notice(&format!("mapa {key:?}: {e:#}"))).unwrap_or_default();
-                if done_tx.send(build::build(key, &proj, &bytes)).is_err() {
+                let bytes = if proj.world == World::Earth { vector::fetch(key).map_err(|e| crate::offline_notice(&format!("mapa {key:?}: {e:#}"))).unwrap_or_default() } else { Vec::new() };
+                if done_tx.send(Ok(Box::new(build::build(key, &proj, &bytes)))).is_err() {
                     break;
                 }
             });
@@ -141,6 +152,7 @@ impl Town {
             tiles: HashMap::new(),
             jobs,
             done,
+            whereabouts,
             ready_queue: VecDeque::new(),
             loading: 0,
             frame: 0,
@@ -212,6 +224,7 @@ impl Town {
             roads: d.roads,
             chimneys: d.chimneys,
             blocked: d.blocked,
+            roofs: d.roofs,
             last_used: self.frame,
         };
         if matches!(self.tiles.insert(d.key, Slot::Ready(Box::new(tile))), Some(Slot::Loading)) {
@@ -221,7 +234,16 @@ impl Town {
 
     pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, cam: DVec3, view_proj: Mat4) {
         self.frame += 1;
-        self.ready_queue.extend(self.done.try_iter());
+        *self.whereabouts.lock().unwrap() = (cam.x, cam.z);
+        for r in self.done.try_iter() {
+            match r {
+                Ok(d) => self.ready_queue.push_back(*d),
+                Err(key) => {
+                    self.tiles.remove(&key);
+                    self.loading -= 1;
+                }
+            }
+        }
         for _ in 0..UPLOADS_PER_FRAME {
             let Some(d) = self.ready_queue.pop_front() else { break };
             self.upload(device, d);
@@ -308,6 +330,12 @@ impl Town {
         let Some(Slot::Ready(t)) = self.tiles.get(&self.proj.tile_at(crate::vector::MAX_ZOOM, x, z)) else { return None };
         let cell = |v: f64| (((v / t.size as f64 + 0.5) * build::BLOCK as f64) as isize).clamp(0, build::BLOCK as isize - 1) as usize;
         Some(t.blocked[cell(z - t.origin.z) * build::BLOCK + cell(x - t.origin.x)] as f32 * 2.0)
+    }
+
+    /// Altitud del tejado que cubre (x, z), si hay un edificio ahí.
+    pub fn rooftop(&self, x: f64, z: f64) -> Option<f32> {
+        let Some(Slot::Ready(t)) = self.tiles.get(&self.proj.tile_at(crate::vector::MAX_ZOOM, x, z)) else { return None };
+        t.roofs.at((x - t.origin.x) as f32, (z - t.origin.z) as f32)
     }
 
     /// Chimenea sin regalo más cercana por debajo de `pos`, para el piloto.

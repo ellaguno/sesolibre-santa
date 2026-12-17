@@ -29,6 +29,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let hdr = textureSampleLevel(hdr_tex, clamp_samp, in.uv, 0.0).rgb;
     let bloom = textureSampleLevel(bloom_tex, clamp_samp, in.uv, 0.0).rgb / BLOOM_LEVELS;
     var col = aces(mix(hdr, bloom, BLOOM_MIX) * G.moon_dir.w);
+    col *= G.world.w;
     // Tramado mínimo para evitar bandas en los degradados oscuros del cielo.
     let n = hash21(in.pos.xy + fract(G.cam_pos.w) * 61.0) - 0.5;
     col += n / 255.0;

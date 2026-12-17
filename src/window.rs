@@ -14,7 +14,8 @@ use winit::{
 
 use crate::{
     flight::Controls,
-    game::Game,
+    game::{Ask, Game, MENU_ROWS},
+    lang::t,
     renderer::{FrameParams, Renderer},
     team::panel::Button,
     Gpu, Settings, Start,
@@ -71,7 +72,6 @@ impl Quality {
 
 struct App {
     instance: wgpu::Instance,
-    settings: Settings,
     start: Start,
     cloud_steps: u32,
     frame: u32,
@@ -97,12 +97,13 @@ struct App {
     fps_frames: u32,
     fps_since: Instant,
     error: Option<anyhow::Error>,
+    quit: bool,
 }
 
 impl App {
     fn init(&mut self, event_loop: &ActiveEventLoop) -> Result<State> {
         let attrs = Window::default_attributes()
-            .with_title("Trineo nocturno")
+            .with_title(t("Trineo nocturno", "Night Sleigh"))
             .with_inner_size(PhysicalSize::new(1600, 900));
         let window = Arc::new(event_loop.create_window(attrs)?);
         let surface = self.instance.create_surface(window.clone())?;
@@ -116,7 +117,7 @@ impl App {
         config.format = caps.formats.iter().copied().find(|f| f.has_srgb_suffix()).unwrap_or(caps.formats[0]);
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let mut renderer = Renderer::new(&gpu.device, &gpu.queue, config.format, config.width, config.height, self.settings.lat, self.settings.lon)?;
+        let mut renderer = Renderer::new(&gpu.device, &gpu.queue, config.format, config.width, config.height, self.game.proj())?;
         renderer.team.visible = self.start.show_team;
         Ok(State { window, surface, config, gpu, renderer })
     }
@@ -160,7 +161,7 @@ impl App {
         let Some(st) = &self.state else { return };
         let (w, h) = (st.config.width as f32, st.config.height as f32);
         let hand = self.drag.is_none() && self.game.button_at(self.cursor.0, self.cursor.1, w, h).is_some();
-        let idle = st.window.fullscreen().is_some() && self.game.menu.is_none() && self.moved.elapsed().as_secs_f32() > 3.0;
+        let idle = st.window.fullscreen().is_some() && self.game.menu.is_none() && !self.game.in_title() && self.moved.elapsed().as_secs_f32() > 3.0;
         let want = (if hand { CursorIcon::Pointer } else { CursorIcon::Default }, !idle);
         if want != self.pointer {
             st.window.set_cursor(want.0);
@@ -183,13 +184,20 @@ impl App {
             climb: (self.axis(&[KeyS, ArrowDown], &[KeyW, ArrowUp]) + my).clamp(-1.0, 1.0),
             throttle: (self.axis(&[KeyR], &[KeyF]) + notch).clamp(-1.0, 1.0),
             boost: self.keys.contains(&ShiftLeft),
+            land: false,
         };
 
         let flying = controls.turn != 0.0 || controls.climb != 0.0 || controls.throttle != 0.0;
         let controls = if self.game.menu.is_some() { Controls::default() } else { controls };
-        if flying && self.game.menu.is_none() {
+        if flying && self.game.menu.is_none() && !self.game.in_title() {
             // Tocar un mando le quita el trineo al piloto automático.
             self.game.auto = false;
+        }
+        if let Some(ask) = self.game.ask.take() {
+            match ask {
+                Ask::Screen => self.toggle_fullscreen(),
+                Ask::Quit => self.quit = true,
+            }
         }
         let Some(st) = self.state.as_mut() else { return };
         // La carga del mundo no cuenta para medir el rendimiento.
@@ -221,15 +229,16 @@ impl App {
         let span = (now - self.fps_since).as_secs_f32();
         if span >= 1.0 {
             let fps = self.fps_frames as f32 / span;
-            let (tiles, trees) = st.renderer.terrain.stats();
             st.window.set_title(&format!(
-                "Trineo nocturno — {fps:.0} fps ({:.1} ms) · calidad {}{} · {:.0} km/h · {} regalos · {tiles} teselas · {trees} árboles · cargando {}",
+                "{} — {fps:.0} fps ({:.1} ms) · {} {}{} · {:.0} km/h · {} {}",
+                t("Trineo nocturno", "Night Sleigh"),
                 1000.0 / fps,
+                t("calidad", "quality"),
                 LEVELS.len() - self.quality.level,
                 if self.quality.auto { " auto" } else { "" },
                 sleigh.speed * 3.6,
                 self.game.delivered(&st.renderer),
-                st.renderer.terrain.loading()
+                t("regalos", "gifts")
             ));
             log::debug!("{fps:.0} fps, calidad {}", LEVELS.len() - self.quality.level);
             self.fps_frames = 0;
@@ -252,7 +261,8 @@ impl App {
         let view = tex.texture.create_view(&Default::default());
         let mut encoder = st.gpu.device.create_command_encoder(&Default::default());
         let set = &self.game.settings;
-        let sky = set.sky(time);
+        let sky = self.game.sky(time);
+        let heavens = self.game.heavens(time);
         self.frame = self.frame.wrapping_add(1);
         let frame = FrameParams {
             time,
@@ -262,7 +272,7 @@ impl App {
             cloud_cover: set.cloud_cover,
             cloud_steps: ((self.cloud_steps as f32 * clouds) as u32).max(8),
             wind: set.wind * time,
-            moon_scale: set.moon_scale,
+            heavens: &heavens,
             cloud_layer: (set.cloud_base, set.cloud_base + 1400.0),
         };
         st.renderer.render(&st.gpu.queue, &mut encoder, &view, &camera, &frame);
@@ -318,19 +328,33 @@ impl ApplicationHandler for App {
                         let full = self.state.as_ref().is_some_and(|s| s.window.fullscreen().is_some());
                         let alt = self.keys.contains(&KeyCode::AltLeft) || self.keys.contains(&KeyCode::AltRight);
                         let enter = code == KeyCode::Enter && alt;
-                        if !event.repeat && (code == KeyCode::F11 || enter || (code == KeyCode::Escape && full && self.game.menu.is_none())) {
+                        if !event.repeat && (code == KeyCode::F11 || enter || (code == KeyCode::Escape && full && self.game.menu.is_none() && !self.game.in_title())) {
                             self.toggle_fullscreen();
                             return;
                         }
                         let g = &mut self.game;
+                        if g.menu.is_none() && g.in_title() {
+                            match code {
+                                KeyCode::ArrowUp | KeyCode::KeyW => g.title_move(-1),
+                                KeyCode::ArrowDown | KeyCode::KeyS => g.title_move(1),
+                                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space if !event.repeat => g.title_accept(),
+                                KeyCode::Escape if !event.repeat => g.title_back(),
+                                _ => {}
+                            }
+                            return;
+                        }
                         match (code, g.menu.is_some()) {
                             (KeyCode::Escape | KeyCode::KeyM | KeyCode::Tab, true) => g.menu = None,
                             (KeyCode::ArrowUp | KeyCode::KeyW, true) => g.menu_move(-1),
                             (KeyCode::ArrowDown | KeyCode::KeyS, true) => g.menu_move(1),
-                            (KeyCode::ArrowLeft | KeyCode::KeyA, true) => g.menu_move(-12),
-                            (KeyCode::ArrowRight | KeyCode::KeyD, true) => g.menu_move(12),
+                            (KeyCode::ArrowLeft | KeyCode::KeyA, true) => g.menu_move(-(MENU_ROWS as i32)),
+                            (KeyCode::ArrowRight | KeyCode::KeyD, true) => g.menu_move(MENU_ROWS as i32),
                             (KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space, true) => g.menu_accept(),
-                            (KeyCode::Escape, false) => event_loop.exit(),
+                            (KeyCode::Escape, false) if !event.repeat => g.open_title(),
+                            (KeyCode::KeyL, false) if !event.repeat => {
+                                g.land();
+                                self.mouse_fly = false;
+                            }
                             (KeyCode::KeyM | KeyCode::Tab, false) if !event.repeat => g.open_menu(),
                             (KeyCode::KeyV, false) if !event.repeat => g.view = g.view.next(),
                             (KeyCode::KeyN, false) if !event.repeat => {
@@ -340,7 +364,7 @@ impl ApplicationHandler for App {
                             (KeyCode::KeyB, _) if !event.repeat => g.music = self.sound.is_some() && !g.music,
                             (KeyCode::KeyC, false) if !event.repeat => {
                                 self.mouse_fly = !self.mouse_fly;
-                                g.tell(if self.mouse_fly { "MOUSE AL MANDO" } else { "MOUSE LIBRE" });
+                                g.tell(if self.mouse_fly { t("MOUSE AL MANDO", "MOUSE STEERS") } else { t("MOUSE LIBRE", "MOUSE FREE") });
                                 g.auto = !self.mouse_fly && g.auto;
                             }
                             (KeyCode::KeyP, false) if !event.repeat => {
@@ -378,11 +402,17 @@ impl ApplicationHandler for App {
                             self.game.menu = None;
                         }
                     }
+                    (ElementState::Pressed, Some((w, h))) if self.game.in_title() => {
+                        if self.game.title_point(self.cursor.0, self.cursor.1, w, h) {
+                            self.mouse_fly = false;
+                            self.game.title_accept();
+                        }
+                    }
                     (ElementState::Pressed, Some((w, h))) => match self.game.button_at(self.cursor.0, self.cursor.1, w, h) {
                         Some(Button::Screen) => self.toggle_fullscreen(),
-                        Some(Button::Music) if self.sound.is_none() => self.game.tell("SIN SONIDO"),
+                        Some(Button::Music) if self.sound.is_none() => self.game.tell(t("SIN SONIDO", "NO SOUND")),
                         Some(b) => {
-                            if matches!(b, Button::Pilot | Button::Routine) {
+                            if matches!(b, Button::Pilot | Button::Routine | Button::Land) {
                                 self.mouse_fly = false;
                             }
                             self.game.press(b);
@@ -392,13 +422,17 @@ impl ApplicationHandler for App {
                     _ => self.drag = None,
                 }
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Middle, .. } => self.game.view = self.game.view.next(),
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Middle, .. } if !self.game.in_title() => self.game.view = self.game.view.next(),
             WindowEvent::MouseWheel { delta, .. } => {
                 let notches = match delta {
                     winit::event::MouseScrollDelta::LineDelta(_, y) => y,
                     winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
                 };
-                if self.game.menu.is_some() {
+                if self.game.in_title() && self.game.menu.is_none() {
+                    if notches.abs() >= 1.0 {
+                        self.game.title_move(-notches.signum() as i32);
+                    }
+                } else if self.game.menu.is_some() {
                     if notches.abs() >= 1.0 {
                         self.game.menu_move(-notches.signum() as i32);
                     }
@@ -411,7 +445,12 @@ impl ApplicationHandler for App {
                 self.cursor = (position.x as f32, position.y as f32);
                 self.moved = Instant::now();
                 if let Some(st) = &self.state {
-                    self.game.menu_point(self.cursor.0, self.cursor.1, st.config.width as f32, st.config.height as f32);
+                    let (w, h) = (st.config.width as f32, st.config.height as f32);
+                    if self.game.menu.is_some() {
+                        self.game.menu_point(self.cursor.0, self.cursor.1, w, h);
+                    } else {
+                        self.game.title_point(self.cursor.0, self.cursor.1, w, h);
+                    }
                 }
                 if self.game.looking {
                     if let Some((lx, ly)) = self.last_cursor {
@@ -422,7 +461,12 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Occluded(hidden) => log::debug!("ventana tapada: {hidden}"),
-            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::RedrawRequested => {
+                self.redraw();
+                if self.quit {
+                    event_loop.exit();
+                }
+            }
             _ => {}
         }
     }
@@ -434,7 +478,7 @@ pub fn run(settings: Settings, start: Start, cloud_steps: u32) -> Result<()> {
         event_loop.owned_display_handle(),
     )));
     let now = Instant::now();
-    let mut game = Game::new(settings.clone(), &start);
+    let mut game = Game::new(settings, &start);
     if let Some(name) = &start.goto {
         anyhow::ensure!(game.jump_to(name), "destino desconocido: {name}");
     }
@@ -445,7 +489,6 @@ pub fn run(settings: Settings, start: Start, cloud_steps: u32) -> Result<()> {
     };
     let mut app = App {
         instance,
-        settings,
         cloud_steps,
         frame: 0,
         state: None,
@@ -467,6 +510,7 @@ pub fn run(settings: Settings, start: Start, cloud_steps: u32) -> Result<()> {
         fps_frames: 0,
         fps_since: now,
         error: None,
+        quit: false,
     };
     event_loop.run_app(&mut app)?;
     match app.error {

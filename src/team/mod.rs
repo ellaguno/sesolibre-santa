@@ -80,6 +80,8 @@ pub struct Team {
     metal_indices: u32,
     decal_pipeline: wgpu::RenderPipeline,
     decal_bind: wgpu::BindGroup,
+    decal_layout: wgpu::BindGroupLayout,
+    decal_samp: wgpu::Sampler,
     decal_vbuf: wgpu::Buffer,
     decal_count: u32,
     needles: panel::Needles,
@@ -200,6 +202,8 @@ impl Team {
             metal_indices: metal_idx.len() as u32,
             decal_pipeline,
             decal_bind,
+            decal_layout,
+            decal_samp: samp,
             decal_vbuf: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("calcas"),
                 size: (panel::MAX_VERTS * std::mem::size_of::<panel::PanelVertex>()) as u64,
@@ -217,6 +221,14 @@ impl Team {
             model,
             visible: true,
         }
+    }
+
+    /// Vuelve a pintar los rótulos del tablero, por si cambió el idioma.
+    pub fn repaint(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        self.decal_bind = crate::renderer::bind(device, "tablero", &self.decal_layout, &[
+            wgpu::BindingResource::TextureView(&panel::atlas(device, queue)),
+            wgpu::BindingResource::Sampler(&self.decal_samp),
+        ]);
     }
 
     /// Avanza la animación y sube a la GPU huesos, luces y correas.

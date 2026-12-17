@@ -5,6 +5,7 @@ use glam::{DVec3, Vec3};
 
 use crate::{
     flight::{Controls, Flight},
+    lang::t,
     places::Place,
 };
 
@@ -20,6 +21,10 @@ pub struct World<'a> {
     pub chimney: Option<DVec3>,
     pub cloud_top: f32,
     pub moon_dir: Vec3,
+    /// Vector hacia el centro de la Luna (m), si se vuela en la Tierra.
+    pub moon: Option<DVec3>,
+    /// Vector hacia el centro de la Tierra, cuando se está en el espacio.
+    pub home: Option<DVec3>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,6 +34,8 @@ pub enum Routine {
     AboveClouds,
     Land,
     Travel,
+    /// Subir al espacio y llegar a la Luna.
+    Moon,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,14 +53,16 @@ pub struct Autopilot {
     t: f32,
     landing: Landing,
     stage_t: f32,
-    /// Franja elegida para aterrizar: inicio y rumbo.
-    site: Option<(DVec3, f32)>,
+    /// Claro elegido para aterrizar.
+    site: Option<DVec3>,
     search_t: f32,
     low_t: f32,
     /// A dónde va el viaje (o el vuelo que eligió el usuario).
     pub destination: Option<(String, DVec3)>,
     /// Giro de cabeza que pide (yaw, pitch).
     pub look: (f32, f32),
+    /// En la Luna: sin nubes, pueblos ni chimeneas.
+    pub airless: bool,
 }
 
 fn wrap(a: f32) -> f32 {
@@ -66,7 +75,7 @@ fn heading_to(from: DVec3, to: DVec3) -> f32 {
 
 impl Autopilot {
     pub fn new(routine: Routine) -> Self {
-        Self { routine, t: 0.0, landing: Landing::Approach, stage_t: 0.0, site: None, search_t: 0.0, low_t: 0.0, destination: None, look: (0.0, 0.0) }
+        Self { routine, t: 0.0, landing: Landing::Approach, stage_t: 0.0, site: None, search_t: 0.0, low_t: 0.0, destination: None, look: (0.0, 0.0), airless: false }
     }
 
     pub fn parse(s: &str) -> Option<Routine> {
@@ -76,19 +85,21 @@ impl Autopilot {
             "nubes" => Routine::AboveClouds,
             "aterrizaje" => Routine::Land,
             "viaje" => Routine::Travel,
+            "luna" => Routine::Moon,
             _ => return None,
         })
     }
 
     pub fn label(&self) -> &'static str {
         match (self.routine, self.landing) {
-            (Routine::Deliver, _) => "REPARTO",
-            (Routine::Skim, _) => "VUELO RASANTE",
-            (Routine::AboveClouds, _) => "SOBRE LAS NUBES",
-            (Routine::Travel, _) => "VIAJE",
-            (Routine::Land, Landing::Rest) => "DESCANSO EN TIERRA",
-            (Routine::Land, Landing::Takeoff) => "DESPEGUE",
-            (Routine::Land, _) => "ATERRIZAJE",
+            (Routine::Deliver, _) => t("REPARTO", "DELIVERIES"),
+            (Routine::Skim, _) => t("VUELO RASANTE", "LOW FLIGHT"),
+            (Routine::AboveClouds, _) => t("SOBRE LAS NUBES", "ABOVE THE CLOUDS"),
+            (Routine::Travel, _) => t("VIAJE", "TRIP"),
+            (Routine::Moon, _) => t("RUMBO A LA LUNA", "TO THE MOON"),
+            (Routine::Land, Landing::Rest) => t("DESCANSO EN TIERRA", "RESTING"),
+            (Routine::Land, Landing::Takeoff) => t("DESPEGUE", "TAKE-OFF"),
+            (Routine::Land, _) => t("ATERRIZAJE", "LANDING"),
         }
     }
 
@@ -110,17 +121,24 @@ impl Autopilot {
 
     fn next(&mut self) {
         self.destination = None;
+        if self.airless {
+            self.go(if self.routine == Routine::Skim { Routine::Land } else { Routine::Skim });
+            return;
+        }
         self.go(match self.routine {
             Routine::Deliver => Routine::Skim,
             Routine::Skim => Routine::AboveClouds,
             Routine::AboveClouds => Routine::Land,
             Routine::Land => Routine::Travel,
-            Routine::Travel => Routine::Deliver,
+            Routine::Travel | Routine::Moon => Routine::Deliver,
         });
     }
 
     pub fn step(&mut self, f: &Flight, w: &World, dt: f32) -> Controls {
-        self.t += dt;
+        // El reloj de la rutina espera a que termine la bajada desde el espacio.
+        if f.agl.is_none_or(|a| a < 4000.0) || matches!(self.routine, Routine::Moon | Routine::AboveClouds) {
+            self.t += dt;
+        }
         self.stage_t += dt;
         let s = &f.pose;
         let pos = s.pos;
@@ -147,12 +165,16 @@ impl Autopilot {
                 }
             }
             let want = altitude.max((floor + clearance) as f64);
-            let pitch = (((want - pos.y) / 220.0) as f32).clamp(-0.30, 0.42);
+            // Viniendo de muy alto baja en picada, frenando conforme llega.
+            let above = (pos.y - want) as f32;
+            let diving = above > 1500.0;
+            let speed = if diving { speed.max(above * 0.35) } else { speed };
+            let pitch = (((want - pos.y) / 220.0) as f32).clamp(if diving { -0.85 } else { -0.30 }, 0.42);
             Controls {
                 turn: (wrap(heading - s.yaw) * 1.6).clamp(-1.0, 1.0),
                 climb: ((pitch - s.pitch) * 3.0).clamp(-1.0, 1.0),
-                throttle: ((speed - f.cruise) / 12.0).clamp(-1.0, 1.0),
-                boost: false,
+                throttle: ((speed - f.cruise) / (12.0 + f.cruise * 0.1)).clamp(-1.0, 1.0),
+                ..Default::default()
             }
         };
         let nearest = w.places.iter().min_by(|a, b| a.pos.distance_squared(DVec3::new(pos.x, 0.0, pos.z)).total_cmp(&b.pos.distance_squared(DVec3::new(pos.x, 0.0, pos.z))));
@@ -160,7 +182,22 @@ impl Autopilot {
         let wander = s.yaw + 0.35 * (self.t * 0.21).sin();
         self.look = (self.look.0 * (1.0 - dt), self.look.1 * (1.0 - dt));
 
+        // En el espacio: derecho hacia un astro, a todo lo que dé.
+        let aim = |to: DVec3| {
+            let d = to.normalize();
+            // Bajo, primero gana altura; luego apunta derecho.
+            let pitch = if f.agl.is_some_and(|a| a < 120.0) { 0.35 } else { (d.y as f32).asin() };
+            Controls {
+                turn: (wrap(d.x.atan2(-d.z) as f32 - s.yaw) * 1.6).clamp(-1.0, 1.0),
+                climb: ((pitch - s.pitch) * 3.0).clamp(-1.0, 1.0),
+                throttle: 1.0,
+                boost: f.agl.is_none_or(|a| a > 3000.0),
+                ..Default::default()
+            }
+        };
+
         match self.routine {
+            r if r != Routine::Moon && w.home.is_some() => aim(w.home.unwrap_or(DVec3::NEG_Y)),
             Routine::Deliver => {
                 // Sobre los tejados, hacia la chimenea pendiente más cercana.
                 let heading = match (w.chimney, nearest) {
@@ -225,6 +262,16 @@ impl Autopilot {
                 }
                 fly(heading, 0.0, 330.0, 130.0)
             }
+            Routine::Moon => {
+                let Some(to) = w.moon else {
+                    self.next();
+                    return Controls::default();
+                };
+                if f.grounded {
+                    return Controls { climb: 1.0, ..Default::default() };
+                }
+                aim(to)
+            }
             Routine::Land => self.land(f, w, dt, &fly, &ground_at, nearest.map(|p| p.pos)),
         }
     }
@@ -238,82 +285,58 @@ impl Autopilot {
         };
         match self.landing {
             Landing::Approach => {
-                // Buscar alrededor una franja llana sin casas, árboles ni agua
-                // donde posarse y volver a salir, y alinearse con ella.
-                let agl = f.agl.unwrap_or(500.0);
-                let strip = |from: DVec3, yaw: f32, d0: f32, d1: f32| {
-                    let (sy, cy) = yaw.sin_cos();
-                    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-                    let mut d = d0;
-                    while d <= d1 {
-                        for side in [-14.0f32, 0.0, 14.0] {
-                            if !(w.clear)(from.x + (sy * d + cy * side) as f64, from.z + (-cy * d + sy * side) as f64) {
+                // Buscar un claro sin casas, árboles ni agua: con que quepan
+                // el trineo y los renos basta.
+                if self.site.is_none() && self.stage_t >= self.search_t {
+                    self.search_t = self.stage_t + 0.7;
+                    let open = |p: DVec3| {
+                        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+                        for k in 0..9 {
+                            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                            let r = if k == 8 { 0.0 } else { 32.0 };
+                            let (x, z) = (p.x + (a.sin() * r) as f64, p.z - (a.cos() * r) as f64);
+                            if !(w.clear)(x, z) {
                                 return false;
                             }
+                            let Some(h) = (w.ground)(x, z) else { return false };
+                            (lo, hi) = (lo.min(h), hi.max(h));
                         }
-                        match (w.ground)(from.x + (sy * d) as f64, from.z - (cy * d) as f64) {
-                            Some(h) => (lo, hi) = (lo.min(h), hi.max(h)),
-                            None => return false,
-                        }
-                        d += 22.0;
-                    }
-                    hi - lo < 9.0
-                };
-                if self.site.is_none() && self.stage_t >= self.search_t {
-                    self.search_t = self.stage_t + 1.5;
-                    'rings: for r in (500..=2600).step_by(150) {
-                        let mut best: Option<(f32, f32)> = None;
+                        hi - lo < 7.0
+                    };
+                    'rings: for r in (250..=3000).step_by(90) {
+                        // Primero lo que queda de frente.
                         for k in 0..24 {
-                            let b = k as f32 * std::f32::consts::TAU / 24.0;
+                            let off = (k + 1) / 2 * if k % 2 == 0 { 1 } else { -1 };
+                            let b = s.yaw + off as f32 * std::f32::consts::TAU / 24.0;
                             let p = s.pos + DVec3::new((b.sin() * r as f32) as f64, 0.0, (-b.cos() * r as f32) as f64);
-                            let turn = wrap(b - s.yaw).abs();
-                            if best.is_none_or(|x| turn < x.0) && strip(p, b, 0.0, 720.0) {
-                                best = Some((turn, b));
+                            if open(p) {
+                                self.site = Some(p);
+                                break 'rings;
                             }
                         }
-                        if let Some((_, b)) = best {
-                            self.site = Some((s.pos + DVec3::new((b.sin() * r as f32) as f64, 0.0, (-b.cos() * r as f32) as f64), b));
-                            break 'rings;
-                        }
                     }
                 }
-                let heading = match (self.site, town) {
-                    (Some((p, b)), _) => {
-                        let (dx, dz) = ((s.pos.x - p.x) as f32, (s.pos.z - p.z) as f32);
-                        let along = dx * b.sin() - dz * b.cos();
-                        let across = dx * b.cos() + dz * b.sin();
-                        if along > -120.0 {
-                            // Se pasó sin poder bajar: buscar otra.
-                            self.site = None;
-                        }
-                        b - (across / 140.0).clamp(-0.9, 0.9)
-                    }
-                    (None, Some(p)) if (p.x - s.pos.x).hypot(p.z - s.pos.z) > 2500.0 => heading_to(s.pos, p),
-                    _ => s.yaw,
-                };
-                let touch = agl / 0.17;
-                let free = strip(s.pos, s.yaw, touch - 90.0, touch + 330.0);
-                if agl < 150.0 && s.speed < 45.0 && s.yaw_rate.abs() < 0.06 && free {
-                    stage(self, Landing::Final);
-                } else if self.low_t > 150.0 {
-                    // No hay dónde: se deja para otra vez.
-                    self.next();
-                }
-                if agl < 200.0 {
+                let Some(p) = self.site else {
                     self.low_t += dt;
+                    if self.low_t > 60.0 {
+                        self.next();
+                    }
+                    let heading = town.filter(|p| (p.x - s.pos.x).hypot(p.z - s.pos.z) > 2500.0).map_or(s.yaw, |p| heading_to(s.pos, p));
+                    return fly(heading, 0.0, 120.0, 80.0);
+                };
+                let left = (p.x - s.pos.x).hypot(p.z - s.pos.z) as f32;
+                // Llega bajando en línea al claro y frena encima.
+                if left < 25.0 + s.speed * 0.8 {
+                    stage(self, Landing::Final);
                 }
-                // Desde muy arriba, bajar primero con ganas.
-                let mut c = fly(heading, 0.0, if self.site.is_some() { 40.0 } else { 60.0 }, if agl > 350.0 { 85.0 } else { 34.0 });
-                if agl > 350.0 {
-                    c.climb = ((-0.36 - s.pitch) * 3.0).clamp(-1.0, 1.0);
-                }
-                c
+                let ground = (w.ground)(p.x, p.z).unwrap_or(0.0);
+                fly(heading_to(s.pos, p), (ground + 25.0 + left * 0.18) as f64, 28.0, (left * 0.4).clamp(16.0, 85.0))
             }
             Landing::Final => {
                 if f.grounded {
                     stage(self, Landing::Stop);
                 }
-                Controls { turn: 0.0, climb: ((-0.17 - s.pitch) * 3.0).clamp(-1.0, 1.0), throttle: ((24.0 - f.cruise) / 10.0).clamp(-1.0, 1.0), boost: false }
+                Controls { land: true, ..Default::default() }
             }
             Landing::Stop => {
                 if s.speed < 0.2 {

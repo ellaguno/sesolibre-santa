@@ -15,12 +15,15 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32,
     let size = clamp(1.5 * pow(flux, 0.2), 1.15, 3.2) * G.resolution.y / 1080.0;
 
     let r = cam_radius();
-    var ext = transmittance(r, dir.y) * smoothstep(-0.02, 0.03, dir.y);
+    let airless = max(G.world.z, step(1.5, G.world.y));
+    var ext = mix(transmittance(r, dir.y) * smoothstep(-0.02, 0.03, dir.y), vec3<f32>(1.0), airless);
+    // Desde el espacio, la Tierra tapa las suyas.
+    if (G.world.y < 1.5 && G.world.z > 0.0 && dot(dir, G.planet.xyz) > 0.0 && length(cross(dir, G.planet.xyz)) < 1.005) { ext *= 1.0 - G.world.z; }
     // Centelleo: más fuerte cerca del horizonte.
     let tw = sin(G.cam_pos.w * (7.0 + 9.0 * hash21(vec2<f32>(f32(ii), 1.0))) + f32(ii) * 3.1);
-    let twinkle = 1.0 + tw * 0.35 * (1.0 - smoothstep(0.0, 0.7, dir.y));
+    let twinkle = 1.0 + (1.0 - airless) * tw * 0.35 * (1.0 - smoothstep(0.0, 0.7, dir.y));
     // La luna tapa las estrellas que tiene detrás.
-    let behind_moon = step(cos(G.sun_dir.w * 1.05), dot(dir, G.moon_dir.xyz));
+    let behind_moon = step(length(cross(dir, G.orb.xyz)) * G.orb.w, 1.03) * step(0.0, dot(dir, G.orb.xyz));
 
     var o: VsOut;
     let clip = G.view_proj * vec4<f32>(dir, 0.0);
