@@ -110,7 +110,7 @@ pub struct Renderer {
     pub ufos: Ufos,
 }
 
-const HUD_MAX: usize = 24_000;
+const HUD_MAX: usize = 72_000;
 
 // ------------------------------------------------------------------ ayudas
 

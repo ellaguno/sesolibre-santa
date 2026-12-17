@@ -3,6 +3,7 @@
 use crate::{
     hud::{self, Hud},
     lang::t,
+    pixel,
 };
 
 /// Retrato y logotipos, uno al lado del otro en cuadros iguales.
@@ -26,12 +27,16 @@ pub fn link(i: usize) -> Option<&'static str> {
 /// Medidas en unidades de la pantalla de créditos.
 const SIZE: (f32, f32) = (456.0, 276.0);
 const CARD: (f32, f32) = (142.0, 98.0);
+/// Lado de los puntos de la letra en nombres, renglones y pies de tarjeta.
+const NAME: f32 = 1.1;
+const LINE: f32 = 0.75;
+const SMALL: f32 = 0.65;
 
 fn thanks() -> [(&'static str, &'static str); 13] {
     [
         (t("Programación", "Programming"), t("Claude, de Anthropic", "Claude, by Anthropic")),
-        (t("Calles y edificios", "Streets and buildings"), t("© colaboradores de OpenStreetMap", "© OpenStreetMap contributors")),
-        (t("Servicio de mapas", "Map tiles"), "OpenFreeMap · © OpenMapTiles"),
+        (t("Calles y edificios", "Streets and buildings"), t("(C) colaboradores de OpenStreetMap", "(C) OpenStreetMap contributors")),
+        (t("Servicio de mapas", "Map tiles"), "OpenFreeMap · (C) OpenMapTiles"),
         (t("Relieve", "Terrain"), "Terrain Tiles: Mapzen, Tilezen, AWS"),
         (t("Clima", "Climate"), "NCEP/NCAR Reanalysis 1, NOAA PSL"),
         (t("Estrellas", "Stars"), "Yale Bright Star Catalog"),
@@ -83,16 +88,17 @@ pub fn draw(hud: &mut Hud, w: f32, h: f32, sel: usize, keys: &str) {
         let cx = x + cw * 0.5;
         let side = 62.0;
         hud.picture(i, CARDS.len(), x0 + (cx - side * 0.5) * s, y0 + (y + 3.0) * s, side * s);
-        middle(hud, cx, y + 68.0, 1.0, if on { hud::GOLD } else { hud::WHITE }, name);
+        let dots = |hud: &mut Hud, y: f32, k: f32, color, text: &str| pixel::text(hud, x0 + cx * s - pixel::width(text, k * s) * 0.5, y0 + y * s, k * s, color, text);
+        dots(hud, y + 69.0, NAME, if on { hud::GOLD } else { hud::WHITE }, name);
         let under = [t("idea, dirección y pruebas", "concept, direction and testing"), t("el proyecto", "the project"), t("publicación", "publisher")][i];
-        middle(hud, cx, y + 79.0, 0.68, hud::DIM, under);
-        middle(hud, cx, y + 88.0, 0.68, hud::GOLD, shown);
+        dots(hud, y + 81.0, SMALL, hud::DIM, under);
+        dots(hud, y + 90.0, SMALL, hud::GOLD, shown);
     }
     for (i, (what, who)) in thanks().iter().enumerate() {
         let y = y0 + (126.0 + i as f32 * 9.6) * s;
-        let k = 0.78 * s;
-        hud.text(x0 + 168.0 * s - Hud::width(what, k), y, k, hud::DIM, what);
-        hud.text(x0 + 178.0 * s, y, k, hud::WHITE, who);
+        let k = LINE * s;
+        pixel::text(hud, x0 + 168.0 * s - pixel::width(what, k), y, k, hud::DIM, what);
+        pixel::text(hud, x0 + 178.0 * s, y, k, hud::WHITE, who);
     }
     middle(hud, SIZE.0 * 0.5, SIZE.1 - 17.0, 1.25, hud::GOLD, t("¡Felices fiestas!", "Happy holidays!"));
     hud.text(x0 + 10.0 * s, y0 + (SIZE.1 - 14.0) * s, Hud::fit(keys, 0.68 * s, 150.0 * s), hud::DIM, keys);
@@ -126,11 +132,17 @@ mod tests {
     fn todo_cabe_en_el_marco() {
         for en in [false, true] {
             crate::lang::set_english(en);
-            for (what, who) in thanks() {
-                assert!(Hud::width(what, 0.78) < 160.0 && Hud::width(who, 0.78) < SIZE.0 - 186.0, "{what}: {who}");
-            }
-            for (name, shown, _) in CARDS {
-                assert!(Hud::width(name, 1.0) < CARD.0 && Hud::width(shown, 0.68) < CARD.0, "{name}");
+            for (w, h) in [(1280.0, 720.0), (1600.0, 900.0), (1920.0, 1080.0), (2560.0, 1440.0), (3840.0, 2160.0), (800.0, 600.0)] {
+                let s = grid(w, h).0;
+                let fits = |text: &str, k: f32, room: f32| assert!(pixel::complete(text) && pixel::width(text, k * s) < room * s, "{text} en {w}x{h}");
+                for (what, who) in thanks() {
+                    fits(what, LINE, 160.0);
+                    fits(who, LINE, SIZE.0 - 182.0);
+                }
+                for (name, shown, _) in CARDS {
+                    fits(name, NAME, CARD.0);
+                    fits(shown, SMALL, CARD.0);
+                }
             }
         }
         crate::lang::set_english(false);

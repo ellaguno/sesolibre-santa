@@ -8,6 +8,7 @@ mod climate;
 mod credits;
 mod game;
 mod hud;
+mod pixel;
 mod places;
 mod flight;
 mod font;
