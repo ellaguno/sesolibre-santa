@@ -210,6 +210,7 @@ pub fn run(job: &Job) -> Result<()> {
     }
     let (tiles, trees) = renderer.terrain.stats();
     let (towns, buildings, lights) = renderer.town.stats();
+    log::info!("memoria gráfica: terreno {} MB, poblaciones {} MB", renderer.terrain.budget.used >> 20, renderer.town.budget.used >> 20);
     log::info!("último cuadro: {tiles} teselas, {trees} árboles; poblaciones: {towns} teselas, {buildings} edificios, {lights} luces, {} coches, {} regalos entregados", renderer.town.life.cars, game.delivered(&renderer));
     if job.bench {
         let n = (frames - WARMUP.min(frames - 1)) as f64;

@@ -24,6 +24,7 @@ mod terrain;
 mod town;
 mod ufo;
 mod vector;
+mod vram;
 mod window;
 
 use anyhow::{Context, Result};
@@ -107,6 +108,7 @@ pub async fn request_gpu(instance: &wgpu::Instance, surface: Option<&wgpu::Surfa
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor { label: Some("trineo"), ..Default::default() })
         .await?;
+    vram::watch(&device);
     Ok((adapter, Gpu { device, queue }))
 }
 

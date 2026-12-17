@@ -678,6 +678,12 @@ impl Renderer {
         }
     }
 
+    /// Faltó memoria: rehacer las imágenes de pantalla y cargar menos mundo.
+    pub fn squeeze(&mut self) {
+        (self.width, self.height) = (0, 0);
+        self.town.budget.tighten();
+    }
+
     /// Cambia el origen del mundo: terreno y poblaciones empiezan de cero allí.
     pub fn relocate(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, proj: Projection) {
         self.terrain = Terrain::new(device, &self.scene_layout, proj);
@@ -709,6 +715,9 @@ impl Renderer {
         }
         let aspect = self.width as f32 / self.height as f32;
         self.terrain.update(device, queue, camera.pos, camera.view_proj_relative(aspect));
+        if std::mem::take(&mut self.terrain.starved) {
+            self.town.budget.tighten();
+        }
         self.town.update(device, queue, camera.pos, camera.view_proj_relative(aspect));
     }
 

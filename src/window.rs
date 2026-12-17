@@ -220,7 +220,13 @@ impl App {
         let Some(st) = self.state.as_mut() else { return };
         // La carga del mundo no cuenta para medir el rendimiento.
         let busy = st.renderer.terrain.loading() + st.renderer.town.loading() > 0;
-        if (!busy && self.quality.tick(dt)) || self.frame == 0 {
+        let short = crate::vram::take_short();
+        if short {
+            self.quality.level = (self.quality.level + 1).min(LEVELS.len() - 1);
+            (self.quality.hold, self.quality.since_change) = (60.0, 0.0);
+            st.renderer.squeeze();
+        }
+        if short || (!busy && self.quality.tick(dt)) || self.frame == 0 {
             log::debug!("calidad {} ({:.1} ms por cuadro)", LEVELS.len() - self.quality.level, self.quality.frame * 1000.0);
             let scale = LEVELS[self.quality.level].0;
             st.renderer.resize(&st.gpu.device, ((st.config.width as f32 * scale) as u32).max(16), ((st.config.height as f32 * scale) as u32).max(16));

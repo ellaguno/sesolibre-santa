@@ -10,7 +10,7 @@ mod fetch;
 pub use fetch::cache_dir;
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{mpsc, Arc, Mutex},
 };
 
@@ -20,6 +20,7 @@ use wgpu::util::DeviceExt;
 use crate::{
     geo::{Projection, TileKey, World},
     renderer::{bind, fullscreen, l_samp, l_tex, l_uniform, layout, pipeline, shader, tex_view, texture, upload, PipeSpec, TexSpec, HDR_FORMAT},
+    vram,
 };
 use build::{TileData, TreeCell, MAX_ZOOM, TEX};
 
@@ -32,6 +33,7 @@ const VIEW_RADIUS: f64 = 320_000.0;
 const TREE_RANGE: f32 = 2400.0;
 const TREE_NEAR: f32 = 320.0;
 const MAX_TILES: usize = 420;
+const MEGABYTES: u64 = 260;
 const UPLOADS_PER_FRAME: usize = 6;
 
 struct Tile {
@@ -48,10 +50,13 @@ struct Tile {
     trees: Option<wgpu::Buffer>,
     cells: Vec<TreeCell>,
     last_used: u64,
+    bytes: u64,
 }
 
 enum Slot {
     Loading,
+    /// No cupo en la tarjeta gráfica, y en qué cuadro se supo.
+    Failed(u64),
     Ready(Box<Tile>),
 }
 
@@ -77,6 +82,7 @@ pub struct Terrain {
     whereabouts: Arc<Mutex<(f64, f64)>>,
     ready_queue: VecDeque<TileData>,
     loading: usize,
+    retries: HashSet<TileKey>,
     frame: u64,
     tile_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -88,6 +94,9 @@ pub struct Terrain {
     tree_ibuf: wgpu::Buffer,
     tree_near: MeshRange,
     tree_far: MeshRange,
+    pub budget: vram::Budget,
+    /// Le faltó memoria: que la ciudad ceda.
+    pub starved: bool,
     draw_tiles: Vec<TileKey>,
     draw_trees: Vec<TreeDraw>,
 }
@@ -213,6 +222,7 @@ impl Terrain {
             whereabouts,
             ready_queue: VecDeque::new(),
             loading: 0,
+            retries: HashSet::new(),
             frame: 0,
             tile_layout,
             sampler,
@@ -224,6 +234,8 @@ impl Terrain {
             tree_ibuf,
             tree_near,
             tree_far,
+            budget: vram::Budget::new(MEGABYTES),
+            starved: false,
             draw_tiles: Vec::new(),
             draw_trees: Vec::new(),
         }
@@ -264,10 +276,25 @@ impl Terrain {
         None
     }
 
+    fn loaded(&mut self, key: TileKey) {
+        if !self.retries.remove(&key) {
+            self.loading -= 1;
+        }
+    }
+
     fn request(&mut self, key: TileKey) {
-        if !self.tiles.contains_key(&key) {
-            self.tiles.insert(key, Slot::Loading);
-            self.loading += 1;
+        let wanted = match self.tiles.get(&key) {
+            None => true,
+            Some(Slot::Failed(at)) => self.frame - at > vram::RETRY,
+            _ => false,
+        };
+        if wanted {
+            // Los reintentos no cuentan: nadie debe quedarse esperándolos.
+            if self.tiles.insert(key, Slot::Loading).is_some() {
+                self.retries.insert(key);
+            } else {
+                self.loading += 1;
+            }
             let _ = self.jobs.send(key);
         }
     }
@@ -277,11 +304,26 @@ impl Terrain {
     }
 
     fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, d: TileData) {
-        let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("tesela"),
-            contents: bytemuck::cast_slice(&d.verts),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let key = d.key;
+        let made = self.budget.room(device).then(|| vram::guarded(device, || self.make(device, queue, d))).flatten();
+        let slot = match made {
+            Some(tile) => {
+                self.budget.used += tile.bytes;
+                Slot::Ready(Box::new(tile))
+            }
+            None => {
+                self.starved = true;
+                Slot::Failed(self.frame)
+            }
+        };
+        if matches!(self.tiles.insert(key, slot), Some(Slot::Loading)) {
+            self.loaded(key);
+        }
+    }
+
+    fn make(&self, device: &wgpu::Device, queue: &wgpu::Queue, d: TileData) -> Tile {
+        let bytes = std::mem::size_of_val(&d.verts[..]) + std::mem::size_of_val(&d.trees[..]) + TEX * TEX * 4;
+        let vbuf = vram::buffer(device, queue, "tesela", bytemuck::cast_slice(&d.verts), wgpu::BufferUsages::VERTEX);
         let ubuf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("tesela"),
             size: 32,
@@ -299,13 +341,9 @@ impl Terrain {
         let view = tex.create_view(&Default::default());
         let bind = bind(device, "tesela", &self.tile_layout, &[ubuf.as_entire_binding(), tex_view(&view), wgpu::BindingResource::Sampler(&self.sampler)]);
         let trees = (!d.trees.is_empty()).then(|| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("árboles"),
-                contents: bytemuck::cast_slice(&d.trees),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
+            vram::buffer(device, queue, "árboles", bytemuck::cast_slice(&d.trees), wgpu::BufferUsages::VERTEX)
         });
-        let tile = Tile {
+        Tile {
             origin: d.origin,
             size: d.size,
             cover: d.texture.chunks_exact(4).map(|p| (p[2] > 50 || p[3] == 0) as u8).collect(),
@@ -318,9 +356,7 @@ impl Terrain {
             trees,
             cells: d.cells,
             last_used: self.frame,
-        };
-        if matches!(self.tiles.insert(d.key, Slot::Ready(Box::new(tile))), Some(Slot::Loading)) {
-            self.loading -= 1;
+            bytes: bytes as u64,
         }
     }
 
@@ -351,6 +387,12 @@ impl Terrain {
             for c in children {
                 self.request(c);
             }
+            // Las que esperan a sus hermanas también cuentan como usadas.
+            for c in children {
+                if let Some(Slot::Ready(t)) = self.tiles.get_mut(&c) {
+                    t.last_used = frame;
+                }
+            }
             if children.iter().all(|c| self.ready(*c)) {
                 for c in children {
                     self.select(c, heights, cam);
@@ -367,12 +409,13 @@ impl Terrain {
     pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, cam: DVec3, view_proj: Mat4) {
         self.frame += 1;
         *self.whereabouts.lock().unwrap() = (cam.x, cam.z);
-        for r in self.done.try_iter() {
+        let arrived: Vec<_> = self.done.try_iter().collect();
+        for r in arrived {
             match r {
                 Ok(d) => self.ready_queue.push_back(*d),
                 Err(key) => {
                     self.tiles.remove(&key);
-                    self.loading -= 1;
+                    self.loaded(key);
                 }
             }
         }
@@ -435,6 +478,18 @@ impl Terrain {
             let frame = self.frame;
             self.tiles.retain(|_, s| !matches!(s, Slot::Ready(t) if frame - t.last_used > 600));
         }
+
+        if self.budget.over() {
+            let frame = self.frame;
+            let idle = self.tiles.iter().filter_map(|(k, s)| match s {
+                Slot::Ready(t) if t.last_used + 1 < frame => Some((*k, t.last_used, t.bytes)),
+                _ => None,
+            });
+            for key in self.budget.excess(idle.collect()) {
+                self.tiles.remove(&key);
+            }
+        }
+        self.budget.used = self.tiles.values().map(|s| if let Slot::Ready(t) = s { t.bytes } else { 0 }).sum();
     }
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {

@@ -1,6 +1,6 @@
 [package]
 name = "trineo"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2024"
 description = "Vuelo nocturno en el trineo de Santa sobre el mundo real"
 license = "Apache-2.0"

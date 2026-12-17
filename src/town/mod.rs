@@ -9,18 +9,17 @@ mod elves;
 mod life;
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{mpsc, Arc, Mutex},
 };
 
 use glam::{DVec3, Mat4, Vec3};
-use wgpu::util::DeviceExt;
 
 use crate::{
     geo::{Projection, TileKey, World, EARTH_RADIUS},
     renderer::{fullscreen, l_uniform, layout, pipeline, shader, PipeSpec, ADDITIVE, HDR_FORMAT},
     team::SleighPose,
-    vector,
+    vector, vram,
 };
 pub(crate) use build::Rng;
 use build::{Light, Puff, RoadPath, TownData, TownVertex};
@@ -32,6 +31,10 @@ const FAR_RADIUS: f64 = 17_000.0;
 const NEAR_RADIUS: f64 = 3_000.0;
 const UPLOADS_PER_FRAME: usize = 3;
 const MAX_TILES: usize = 260;
+/// Una tesela del centro de una gran ciudad pesa como cien del campo.
+const MEGABYTES: u64 = 900;
+/// Con muy poca memoria no hay edificios completos, solo las luces.
+const LEAST_RADIUS: f64 = 0.0;
 
 struct Tile {
     origin: DVec3,
@@ -52,10 +55,13 @@ struct Tile {
     blocked: Vec<u8>,
     roofs: build::Roofs,
     last_used: u64,
+    bytes: u64,
 }
 
 enum Slot {
     Loading,
+    /// No cupo en la tarjeta gráfica, y en qué cuadro se supo.
+    Failed(u64),
     Ready(Box<Tile>),
 }
 
@@ -67,6 +73,7 @@ pub struct Town {
     whereabouts: Arc<Mutex<(f64, f64)>>,
     ready_queue: VecDeque<TownData>,
     loading: usize,
+    retries: HashSet<TileKey>,
     frame: u64,
     tile_layout: wgpu::BindGroupLayout,
     mesh_pipeline: wgpu::RenderPipeline,
@@ -74,6 +81,9 @@ pub struct Town {
     smoke_pipeline: wgpu::RenderPipeline,
     /// En el Polo y en la Luna.
     elves: Option<elves::Elves>,
+    pub budget: vram::Budget,
+    /// Alcance actual de los edificios completos.
+    near: f64,
     draw: Vec<TileKey>,
     /// Teselas completas cercanas, se vean o no: ahí sigue la vida.
     active: Vec<TileKey>,
@@ -162,11 +172,14 @@ impl Town {
             whereabouts,
             ready_queue: VecDeque::new(),
             loading: 0,
+            retries: HashSet::new(),
             frame: 0,
             tile_layout,
             mesh_pipeline,
             light_pipeline,
             smoke_pipeline,
+            budget: vram::Budget::new(MEGABYTES),
+            near: NEAR_RADIUS,
             draw: Vec::new(),
             visible: true,
         }
@@ -176,10 +189,25 @@ impl Town {
         self.loading
     }
 
+    fn loaded(&mut self, key: TileKey) {
+        if !self.retries.remove(&key) {
+            self.loading -= 1;
+        }
+    }
+
     fn request(&mut self, key: TileKey) {
-        if !self.tiles.contains_key(&key) {
-            self.tiles.insert(key, Slot::Loading);
-            self.loading += 1;
+        let wanted = match self.tiles.get(&key) {
+            None => true,
+            Some(Slot::Failed(at)) => self.frame - at > vram::RETRY,
+            _ => false,
+        };
+        if wanted {
+            // Los reintentos no cuentan: nadie debe quedarse esperándolos.
+            if self.tiles.insert(key, Slot::Loading).is_some() {
+                self.retries.insert(key);
+            } else {
+                self.loading += 1;
+            }
             let _ = self.jobs.send(key);
         }
     }
@@ -196,8 +224,27 @@ impl Town {
         }
     }
 
-    fn upload(&mut self, device: &wgpu::Device, d: TownData) {
-        let buf = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, d: TownData) {
+        let key = d.key;
+        let made = self.budget.room(device).then(|| vram::guarded(device, || self.make(device, queue, d))).flatten();
+        let slot = match made {
+            Some(tile) => {
+                self.budget.used += tile.bytes;
+                Slot::Ready(Box::new(tile))
+            }
+            None => {
+                self.budget.tighten();
+                Slot::Failed(self.frame)
+            }
+        };
+        if matches!(self.tiles.insert(key, slot), Some(Slot::Loading)) {
+            self.loaded(key);
+        }
+    }
+
+    fn make(&self, device: &wgpu::Device, queue: &wgpu::Queue, d: TownData) -> Tile {
+        let bytes = std::mem::size_of_val(&d.verts[..]) + std::mem::size_of_val(&d.indices[..]) + std::mem::size_of_val(&d.lights[..]) + std::mem::size_of_val(&d.smoke[..]) + std::mem::size_of_val(&d.elves[..]);
+        let buf = |label, contents: &[u8], usage| vram::buffer(device, queue, label, contents, usage);
         let ubuf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("población"),
             size: 32,
@@ -209,7 +256,7 @@ impl Town {
             layout: &self.tile_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() }],
         });
-        let tile = Tile {
+        Tile {
             origin: d.origin,
             size: d.size,
             min_h: d.min_h,
@@ -234,27 +281,26 @@ impl Town {
             blocked: d.blocked,
             roofs: d.roofs,
             last_used: self.frame,
-        };
-        if matches!(self.tiles.insert(d.key, Slot::Ready(Box::new(tile))), Some(Slot::Loading)) {
-            self.loading -= 1;
+            bytes: bytes as u64,
         }
     }
 
     pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, cam: DVec3, view_proj: Mat4) {
         self.frame += 1;
         *self.whereabouts.lock().unwrap() = (cam.x, cam.z);
-        for r in self.done.try_iter() {
+        let arrived: Vec<_> = self.done.try_iter().collect();
+        for r in arrived {
             match r {
                 Ok(d) => self.ready_queue.push_back(*d),
                 Err(key) => {
                     self.tiles.remove(&key);
-                    self.loading -= 1;
+                    self.loaded(key);
                 }
             }
         }
         for _ in 0..UPLOADS_PER_FRAME {
             let Some(d) = self.ready_queue.pop_front() else { break };
-            self.upload(device, d);
+            self.upload(device, queue, d);
         }
 
         self.draw.clear();
@@ -278,7 +324,7 @@ impl Town {
                 }
                 self.request(key);
                 let far_ready = self.touch(key);
-                if dist < NEAR_RADIUS {
+                if dist < self.near {
                     let children = key.children();
                     for c in children {
                         self.request(c);
@@ -321,6 +367,20 @@ impl Town {
             let frame = self.frame;
             self.tiles.retain(|_, s| !matches!(s, Slot::Ready(t) if frame - t.last_used > 600));
         }
+
+        if self.budget.over() {
+            let frame = self.frame;
+            let idle = self.tiles.iter().filter_map(|(k, s)| match s {
+                Slot::Ready(t) if t.last_used + 1 < frame => Some((*k, t.last_used, t.bytes)),
+                _ => None,
+            });
+            for key in self.budget.excess(idle.collect()) {
+                self.tiles.remove(&key);
+            }
+        }
+        // Todo lo cargado está a la vista y aun así no cabe: ver menos lejos.
+        self.near = (self.near + self.budget.lean()).clamp(LEAST_RADIUS, NEAR_RADIUS);
+        self.budget.used = self.tiles.values().map(|s| if let Slot::Ready(t) = s { t.bytes } else { 0 }).sum();
     }
 
     /// Mueve coches y regalos. `sleigh` es `None` si no hay trineo a la vista.
