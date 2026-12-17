@@ -30,6 +30,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+      # Antes de compilar, para enterarse en un minuto si un dato está mal.
+      # Del Issuer ID solo se dice su largo, nunca el valor.
+      - name: Probar las credenciales de Apple
+        if: runner.os == 'macOS'
+        env:
+          API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          [ -n "$API_KEY" ] || exit 0
+          API_ISSUER=$(printf %s "$API_ISSUER" | tr -d '[:space:]"'); API_KEY_ID=$(printf %s "$API_KEY_ID" | tr -d '[:space:]"')
+          if ! [[ "$API_ISSUER" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::APPLE_API_ISSUER no es un Issuer ID: tiene ${#API_ISSUER} caracteres y deben ser 36, con guiones"; exit 1
+          fi
+          printf %s "$API_KEY" > "$RUNNER_TEMP/api.p8"
+          xcrun notarytool history --key "$RUNNER_TEMP/api.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" >/dev/null
+          rm "$RUNNER_TEMP/api.p8"
+          echo "Apple acepta las credenciales"
       - name: Compilar
         run: |
           rustup toolchain install stable --profile minimal
@@ -97,6 +115,7 @@ jobs:
           fi
           empaque/macos/empaquetar.sh "$d/trineo" "$VERSION" "$d.dmg"
           if [ -n "$CERT" ] && [ -n "$API_KEY" ]; then
+            API_ISSUER=$(printf %s "$API_ISSUER" | tr -d '[:space:]"'); API_KEY_ID=$(printf %s "$API_KEY_ID" | tr -d '[:space:]"')
             printf %s "$API_KEY" > "$RUNNER_TEMP/api.p8"
             xcrun notarytool submit "$d.dmg" --key "$RUNNER_TEMP/api.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" --wait --timeout 90m
             rm "$RUNNER_TEMP/api.p8"
