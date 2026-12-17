@@ -1,0 +1,97 @@
+name: Mac App Store
+
+# A mano desde la pestaña Actions. Siempre arma la aplicación aislada y la
+# prueba; con los secretos APPLE_STORE_* arma además el .pkg firmado y Apple lo
+# valida; con «subir» lo manda a App Store Connect (no lo envía a revisión).
+on:
+  workflow_dispatch:
+    inputs:
+      subir:
+        description: Subir el paquete a App Store Connect
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  tienda:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            rustup target add "$t"
+            cargo build --release --locked --target "$t"
+          done
+          lipo -create -output trineo target/*-apple-darwin/release/trineo
+          echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+
+      # Con firma local: comprueba que, aislado, baja mapas, dibuja y abre ventana.
+      - name: Probar la aplicación aislada
+        timeout-minutes: 15
+        run: |
+          empaque/macos/tienda.sh trineo "$VERSION" 1 prueba
+          exe="prueba/Trineo Nocturno.app/Contents/MacOS/trineo"
+          casa="$HOME/Library/Containers/com.sesolibre.trineo-nocturno/Data"
+          "$exe" --capture "$casa/salida" --frames 2 --size 640x400 --cloud-steps 8 --fur 0.5 --hud
+          cp "$casa/salida/cuadro_00001.png" prueba/cuadro.png
+          find "$casa/Library/Caches/trineo" -type f | head -3
+          [ "$(find "$casa/Library/Caches/trineo" -type f | wc -l)" -gt 10 ] || { echo "::error::Aislado no bajó mapas"; exit 1; }
+          # El aislamiento es real: fuera de su carpeta no puede escribir.
+          if "$exe" --capture "$HOME/fuera" --frames 1 --size 64x64 >/dev/null 2>&1; then echo "::error::Escribió fuera de su carpeta"; exit 1; fi
+          open "prueba/Trineo Nocturno.app"; sleep 60
+          screencapture -x prueba/ventana.png || true
+          pgrep -x trineo || { echo "::error::La ventana se cerró sola"; ls -t ~/Library/Logs/DiagnosticReports | head; exit 1; }
+          pkill -x trineo
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prueba-mac-app-store
+          path: prueba/*.png
+          if-no-files-found: ignore
+
+      - name: Paquete firmado
+        env:
+          CERT: ${{ secrets.APPLE_STORE_P12 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_STORE_PASSWORD }}
+          PROFILE: ${{ secrets.APPLE_STORE_PROFILE }}
+        run: |
+          if [ -z "$CERT" ] || [ -z "$PROFILE" ]; then echo "::warning::Faltan los secretos APPLE_STORE_*: no hay paquete para subir"; exit 0; fi
+          llavero="$RUNNER_TEMP/tienda.keychain-db"; clave=$(uuidgen)
+          printf %s "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          printf %s "$PROFILE" | base64 --decode > "$RUNNER_TEMP/tienda.provisionprofile"
+          security create-keychain -p "$clave" "$llavero"
+          security set-keychain-settings -lut 3600 "$llavero"
+          security unlock-keychain -p "$clave" "$llavero"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASSWORD" -k "$llavero" -T /usr/bin/codesign -T /usr/bin/productbuild
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$clave" "$llavero" >/dev/null
+          security list-keychains -d user -s "$llavero" login.keychain-db
+          export FIRMA_APP=$(security find-identity -v "$llavero" | awk '/Apple Distribution/{print $2; exit}')
+          export FIRMA_PKG=$(security find-identity -v "$llavero" | awk '/Installer/{print $2; exit}')
+          [ -n "$FIRMA_APP" ] && [ -n "$FIRMA_PKG" ] || { echo "::error::Falta «Apple Distribution» o «Mac Installer Distribution»"; exit 1; }
+          PERFIL="$RUNNER_TEMP/tienda.provisionprofile" empaque/macos/tienda.sh trineo "$VERSION" "$GITHUB_RUN_NUMBER" tienda
+          echo "PAQUETE=tienda/trineo-nocturno-mac-app-store.pkg" >> "$GITHUB_ENV"
+      - name: Validar y subir
+        if: env.PAQUETE != ''
+        env:
+          API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          SUBIR: ${{ inputs.subir }}
+        run: |
+          API_ISSUER=$(printf %s "$API_ISSUER" | tr -d '[:space:]"'); API_KEY_ID=$(printf %s "$API_KEY_ID" | tr -d '[:space:]"')
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf %s "$API_KEY" > ~/.appstoreconnect/private_keys/"AuthKey_$API_KEY_ID.p8"
+          accion=--validate-app; [ "$SUBIR" = true ] && accion=--upload-app
+          xcrun altool $accion -f "$PAQUETE" -t macos --apiKey "$API_KEY_ID" --apiIssuer "$API_ISSUER"
+          rm -r ~/.appstoreconnect/private_keys
+      - uses: actions/upload-artifact@v4
+        if: env.PAQUETE != ''
+        with:
+          name: tienda-mac
+          path: ${{ env.PAQUETE }}

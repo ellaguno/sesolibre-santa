@@ -19,6 +19,14 @@ log = "0.4.35"
 png = "0.18.1"
 pollster = "1.0.3"
 sys-locale = "0.3.2"
-ureq = "3.6.0"
 wgpu = "31.0.1"
 winit = "0.30.13"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+ureq = "3.6.0"
+
+# En Mac se usan el cifrado y los certificados del sistema.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.2.2", features = ["NSWorkspace"] }
+objc2-foundation = { version = "0.2.2", features = ["NSString", "NSURL"] }
+ureq = { version = "3.6.0", default-features = false, features = ["gzip", "native-tls-no-default"] }

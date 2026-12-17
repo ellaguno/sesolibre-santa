@@ -4,27 +4,22 @@
 //!
 //! © Colaboradores de OpenStreetMap (ODbL); teselas de openfreemap.org.
 
-use std::{sync::OnceLock, time::Duration};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 
-use crate::{geo::TileKey, terrain::cache_dir};
+use crate::{geo::TileKey, net, terrain::cache_dir};
 
 const TILEJSON: &str = "https://tiles.openfreemap.org/planet";
 /// Nivel más detallado que publica el servicio.
 pub const MAX_ZOOM: u8 = 14;
-
-fn get(url: &str) -> Result<Vec<u8>> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(25))).build().into();
-    Ok(agent.get(url).call().with_context(|| url.to_string())?.body_mut().with_config().limit(32 << 20).read_to_vec()?)
-}
 
 /// Plantilla de URL de la versión vigente del planeta (se pide una vez).
 fn template() -> Option<&'static str> {
     static T: OnceLock<Option<String>> = OnceLock::new();
     T.get_or_init(|| {
         let path = cache_dir().join("mapa/plantilla.txt");
-        let fresh = get(TILEJSON).ok().and_then(|b| {
+        let fresh = net::get(TILEJSON, 32 << 20).ok().and_then(|b| {
             let s = String::from_utf8(b).ok()?;
             let at = s.find("\"tiles\":[\"")? + 10;
             Some(s[at..at + s[at..].find('"')?].to_string())
@@ -52,7 +47,7 @@ pub fn fetch(key: TileKey) -> Result<Vec<u8>> {
         .replace("{z}", &key.z.to_string())
         .replace("{x}", &key.x.to_string())
         .replace("{y}", &key.y.to_string());
-    let bytes = get(&url)?;
+    let bytes = net::get(&url, 32 << 20)?;
     if let Some(dir) = path.parent() {
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
         if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, &bytes).is_ok() {

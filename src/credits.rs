@@ -109,14 +109,18 @@ pub fn draw(hud: &mut Hud, w: f32, h: f32, sel: usize, keys: &str) {
 }
 
 /// Abre una página en el navegador del sistema.
+#[cfg(target_os = "macos")]
 pub fn open(url: &str) {
-    let (program, args): (&str, &[&str]) = if cfg!(target_os = "windows") {
-        ("rundll32", &["url.dll,FileProtocolHandler"])
-    } else if cfg!(target_os = "macos") {
-        ("open", &[])
-    } else {
-        ("xdg-open", &[])
-    };
+    if !crate::mac::open(url) {
+        log::warn!("no se pudo abrir {url}");
+    }
+}
+
+/// Abre una página en el navegador del sistema.
+#[cfg(not(target_os = "macos"))]
+pub fn open(url: &str) {
+    let (program, args): (&str, &[&str]) =
+        if cfg!(target_os = "windows") { ("rundll32", &["url.dll,FileProtocolHandler"]) } else { ("xdg-open", &[]) };
     match std::process::Command::new(program).args(args).arg(url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
         // Se espera aparte para no dejar un proceso zombi.
         Ok(mut child) => drop(std::thread::spawn(move || child.wait())),

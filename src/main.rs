@@ -14,6 +14,9 @@ mod flight;
 mod font;
 mod geo;
 mod lang;
+#[cfg(target_os = "macos")]
+mod mac;
+mod net;
 mod capture;
 mod noise;
 mod pad;

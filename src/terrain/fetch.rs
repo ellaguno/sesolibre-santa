@@ -4,9 +4,9 @@
 //! sin llave. Datos de SRTM, GMTED, NED, ETOPO1 y otros; ver
 //! https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::geo::TileKey;
 
@@ -28,8 +28,7 @@ pub fn terrarium(key: TileKey) -> Result<Vec<u8>> {
         return Ok(bytes);
     }
     let url = format!("{URL}/{}/{}/{}.png", key.z, key.x, key.y);
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into();
-    let bytes = agent.get(&url).call().with_context(|| url.clone())?.body_mut().with_config().limit(8 << 20).read_to_vec()?;
+    let bytes = crate::net::get(&url, 8 << 20)?;
     if let Some(dir) = path.parent() {
         // Escritura atómica: otro hilo o proceso nunca ve un archivo a medias.
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
