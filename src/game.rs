@@ -9,7 +9,7 @@ use crate::{
     geo::{self, Projection},
     lang::{self, t},
     space::{self, Heavens},
-    team::{panel::{self, Button, Dash}, SleighPose},
+    team::{panel::{self, Button, Dash, Figure}, SleighPose},
     autopilot::{Autopilot, Routine, World},
     camera::Camera,
     flight::{self, Controls, Flight, View},
@@ -768,7 +768,12 @@ impl Game {
             mode,
             auto: self.auto,
             music: self.music,
-            santa: self.view == View::Side,
+            santa: match self.view {
+                View::Seat => None,
+                View::Side => Some(Figure::Side),
+                View::Front => Some(Figure::Front),
+                View::Chase => Some(Figure::Back),
+            },
         }
     }
 

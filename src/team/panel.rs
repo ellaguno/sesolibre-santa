@@ -8,6 +8,14 @@ use glam::{Vec2, Vec3};
 use super::sdf::{self, Material, SkinVertex};
 use crate::{hud::glyph, lang::t, renderer::{self, TexSpec}};
 
+/// Figuras planas de Santa, una por vista exterior.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Figure {
+    Side,
+    Front,
+    Back,
+}
+
 /// Lo que muestran los instrumentos.
 #[derive(Clone, Default)]
 pub struct Dash {
@@ -23,8 +31,8 @@ pub struct Dash {
     pub mode: String,
     pub auto: bool,
     pub music: bool,
-    /// Santa en su asiento (solo hay figura para la vista de costado).
-    pub santa: bool,
+    /// Santa en su asiento, según de qué lado se le mire.
+    pub santa: Option<Figure>,
 }
 
 /// Lo que se puede oprimir con el ratón en el tablero.
@@ -274,6 +282,8 @@ const KEYS: [(Vec2, [&str; 2], Button); 4] = [
 ];
 const KEY_CELLS: [Cell; 4] = [[1236.0, 848.0, 288.0, 64.0], [1532.0, 848.0, 288.0, 64.0], [1236.0, 920.0, 288.0, 64.0], [1532.0, 920.0, 288.0, 64.0]];
 const SANTA: Cell = [0.0, 1504.0, 358.0, 512.0];
+const SANTA_FRONT: Cell = [366.0, 1504.0, 278.0, 512.0];
+const SANTA_BACK: Cell = [652.0, 1504.0, 278.0, 512.0];
 const PLAIN: Cell = [1900.0, 776.0, 32.0, 32.0];
 const MARK: Cell = [996.0, 880.0, 96.0, 96.0];
 const CHARS: &str = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:-+/>()'?";
@@ -571,7 +581,12 @@ fn bake() -> Vec<[f32; 4]> {
         });
         cv.text(cell, Vec2::ZERO, if text.len() > 8 { 27.0 } else { 30.0 }, 0.0, INK, text);
     }
-    if let Err(e) = santa(&mut cv) {
+    let figures = [
+        (SANTA, &include_bytes!("../../assets/santa_lado.png")[..]),
+        (SANTA_FRONT, &include_bytes!("../../assets/santa_frente.png")[..]),
+        (SANTA_BACK, &include_bytes!("../../assets/santa_atras.png")[..]),
+    ];
+    if let Err(e) = figures.into_iter().try_for_each(|(cell, png)| santa(&mut cv, cell, png)) {
         log::warn!("sin figura de Santa: {e}");
     }
     cv.paint(PLAIN, |_| (-1.0, white));
@@ -593,11 +608,11 @@ fn bake() -> Vec<[f32; 4]> {
 }
 
 /// Copia al atlas la figura recortada de Santa sentado.
-fn santa(cv: &mut Canvas) -> anyhow::Result<()> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(&include_bytes!("../../assets/santa_lado.png")[..])).read_info()?;
+fn santa(cv: &mut Canvas, cell: Cell, bytes: &[u8]) -> anyhow::Result<()> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
     let mut data = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
     let info = reader.next_frame(&mut data)?;
-    anyhow::ensure!(info.color_type == png::ColorType::Rgba && (info.width, info.height) == (SANTA[2] as u32, SANTA[3] as u32), "formato inesperado");
+    anyhow::ensure!(info.color_type == png::ColorType::Rgba && (info.width, info.height) == (cell[2] as u32, cell[3] as u32), "formato inesperado");
     let lin = |b: u8| {
         let v = b as f32 / 255.0;
         if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
@@ -605,7 +620,7 @@ fn santa(cv: &mut Canvas) -> anyhow::Result<()> {
     for (i, p) in data.chunks_exact(4).enumerate() {
         let (x, y) = (i % info.width as usize, i / info.width as usize);
         let a = p[3] as f32 / 255.0;
-        cv.px[(SANTA[1] as usize + y) * AW + SANTA[0] as usize + x] = [lin(p[0]) * a, lin(p[1]) * a, lin(p[2]) * a, a];
+        cv.px[(cell[1] as usize + y) * AW + cell[0] as usize + x] = [lin(p[0]) * a, lin(p[1]) * a, lin(p[2]) * a, a];
     }
     Ok(())
 }
@@ -729,19 +744,23 @@ impl Decals {
         self.verts.extend([a, b, c, a, c, d]);
     }
 
-    /// Santa, de cara a la cámara de costado. El costado del trineo le tapa las piernas.
-    fn santa(&mut self) {
-        // Hacia la cámara lateral, en el espacio del trineo.
-        let n = Vec3::new(8.5, 0.0, -6.9).normalize();
+    /// Santa, de cara a la cámara de afuera. El trineo le tapa las piernas.
+    fn santa(&mut self, figure: Figure) {
+        // Hacia la cámara en el espacio del trineo, recorte, metros por píxel
+        // y posición de los ojos (o de la nuca) dentro de él.
+        let (n, cell, k, eye) = match figure {
+            Figure::Side => (Vec3::new(8.5, 0.0, -6.9), SANTA, 1.41e-3 * 852.0 / 512.0, Vec2::new(150.0, 84.0)),
+            Figure::Front => (Vec3::new(3.5, 0.0, -8.9), SANTA_FRONT, 1.6e-3 * 745.0 / 512.0, Vec2::new(141.0, 81.0)),
+            Figure::Back => (Vec3::Z, SANTA_BACK, 1.6e-3 * 745.0 / 512.0, Vec2::new(137.0, 81.0)),
+        };
+        let n = n.normalize();
         let r = Vec3::Y.cross(n);
-        // Metros por píxel del recorte y posición de los ojos dentro de él.
-        let k = 1.41e-3 * 852.0 / SANTA[3];
-        let eye = Vec2::new(150.0, 84.0);
-        let seat = super::sleigh::EYE + Vec3::new(0.0, -0.04, 0.02);
+        // De atrás va más alto: si no, el respaldo solo deja ver el gorro.
+        let seat = super::sleigh::EYE + Vec3::new(0.0, if figure == Figure::Back { 0.30 } else { -0.04 }, 0.02);
         let v = |x: f32, y: f32| PanelVertex {
-            pos: (seat + r * (x * SANTA[2] - eye.x) * k - Vec3::Y * (y * SANTA[3] - eye.y) * k).to_array(),
+            pos: (seat + r * (x * cell[2] - eye.x) * k - Vec3::Y * (y * cell[3] - eye.y) * k).to_array(),
             normal: n.to_array(),
-            uv: [(SANTA[0] + x * SANTA[2]) / AW as f32, (SANTA[1] + y * SANTA[3]) / AH as f32],
+            uv: [(cell[0] + x * cell[2]) / AW as f32, (cell[1] + y * cell[3]) / AH as f32],
             tint: [1.0; 4],
             mat: [0.16, 0.0],
         };
@@ -803,9 +822,6 @@ impl Needles {
 
         let mut q = Decals { verts: Vec::with_capacity(MAX_VERTS) };
         let full = [1.0; 4];
-        if d.santa {
-            q.santa();
-        }
         q.quad(Vec2::ZERO, HALF - Vec2::splat(0.004), 0.001, 0.0, BOARD, full, 0.09, 0.5);
         let first = GEARS[0].2;
         for ((c, r, teeth, way), cell) in GEARS.into_iter().zip(GEAR_CELLS) {
@@ -862,6 +878,10 @@ impl Needles {
         q.sign(SIGNS[0], &d.place, time);
         q.sign(SIGNS[1], &d.mode, time);
         q.quad(Vec2::new(0.400, -0.149), Vec2::new(0.120, 0.012), 0.002, 0.0, PLATE, full, 0.12, 0.6);
+        // Al final: visto de atrás tapa el tablero.
+        if let Some(figure) = d.santa {
+            q.santa(figure);
+        }
         q.verts.truncate(MAX_VERTS);
         q.verts
     }

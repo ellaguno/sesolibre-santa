@@ -309,9 +309,9 @@ pub fn camera(s: &SleighPose, view: View, look: (f32, f32), fov_y: f32) -> Camer
     cam.roll = s.roll * (1.0 - (look.0.abs() / 1.2).min(1.0));
     let (eye, target) = match view {
         View::Seat => return cam,
-        View::Chase => (Vec3::new(0.0, 4.2, 10.5), Vec3::new(0.0, 1.3, -7.0)),
+        View::Chase => (Vec3::new(0.0, 3.9, 8.2), Vec3::new(0.0, 1.3, -7.0)),
         View::Side => (Vec3::new(8.5, 2.3, -6.5), Vec3::new(0.0, 1.35, -6.5)),
-        View::Front => (Vec3::new(3.2, 2.2, -19.0), Vec3::new(0.0, 1.4, -6.0)),
+        View::Front => (Vec3::new(3.5, 2.9, -8.5), Vec3::new(-0.2, 1.3, -1.6)),
     };
     cam.pos = s.to_world(eye);
     cam.roll = 0.0;
