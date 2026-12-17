@@ -19,6 +19,13 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: tienda-mac-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: tienda-mac-${{ hashFiles('Cargo.lock') }}-
       - name: Compilar
         run: |
           rustup toolchain install stable --profile minimal
@@ -29,6 +36,12 @@ jobs:
           done
           lipo -create -output trineo target/*-apple-darwin/release/trineo
           echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: tienda-mac-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
 
       # Con firma local: comprueba que, aislado, baja mapas, dibuja y abre ventana.
       - name: Probar la aplicación aislada

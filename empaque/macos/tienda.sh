@@ -13,7 +13,7 @@ mkdir -p "$carpeta"
 plutil -replace CFBundleVersion -string "$compilacion" "$app/Contents/Info.plist"
 strip -x "$app/Contents/MacOS/trineo"
 # Apple rechaza las funciones privadas: src/mac.rs define las de winit.
-if nm -u "$app/Contents/MacOS/trineo" | grep -E '_CGS|_SLS'; then
+if nm -u "$app/Contents/MacOS/trineo" | grep -E '_(CGS|SLS)[A-Z]'; then
   echo "::error::El programa usa funciones privadas de macOS"; exit 1
 fi
 cp "$aqui/tienda.entitlements" "$permisos"
