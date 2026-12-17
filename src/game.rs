@@ -6,7 +6,7 @@ use glam::{DVec3, Quat, Vec3};
 use crate::{
     pad::Brand,
     astro::Sky,
-    climate,
+    climate, credits,
     geo::{self, Projection},
     lang::{self, t},
     space::{self, Heavens},
@@ -66,6 +66,7 @@ enum Choice {
     Invert,
     Rumble,
     Screen,
+    Credits,
     Quit,
 }
 
@@ -73,6 +74,8 @@ enum Choice {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Ask {
     Screen,
+    /// Abrir una página en el navegador.
+    Open(&'static str),
     Quit,
 }
 
@@ -158,6 +161,8 @@ pub struct Game {
     proj: Projection,
     jump: Option<Jump>,
     title: Option<Title>,
+    /// Pantalla de créditos abierta, con la opción marcada.
+    credits: Option<usize>,
     /// El menú principal pide algo a la ventana.
     pub ask: Option<Ask>,
     /// El tablero tiene que repintarse en otro idioma.
@@ -204,9 +209,10 @@ impl Game {
             head: (0.0, 0.0),
             lever_hold: None,
             moon_frame,
+            credits: None,
             pad: None,
             invert: false,
-            rumble: true,
+            rumble: false,
             force_ufo: false,
             looking: false,
             menu: None,
@@ -248,7 +254,7 @@ impl Game {
             // Vuelta lenta alrededor de la plaza.
             let a = 0.35 + self.clock * 0.045;
             let o = self.flight.pose.pos;
-            let mut cam = Camera::new(o + DVec3::new(-58.0 + (a.cos() * 92.0) as f64, 19.0 + 6.0 * (self.clock * 0.11).sin() as f64, (a.sin() * 92.0) as f64), 0.0, 0.0);
+            let mut cam = Camera::new(o + DVec3::new(-58.0 + (a.cos() * 92.0) as f64, 38.0 + 4.0 * (self.clock * 0.11).sin() as f64, (a.sin() * 92.0) as f64), 0.0, 0.0);
             cam.fov_y = self.fov;
             cam.look_at(o + DVec3::new(-62.0, 12.0, 0.0));
             // La aldea a la derecha, para dejarle sitio al menú.
@@ -334,6 +340,10 @@ impl Game {
                 Err(_) => return false,
             },
             "luna" => self.voyage(),
+            "creditos" => {
+                self.open_title();
+                self.credits = Some(0);
+            }
             "ovni" => self.force_ufo = true,
             "soltar" => self.lever_hold = None,
             _ => return false,
@@ -345,9 +355,9 @@ impl Game {
 
     fn choices(intro: bool, pad: bool) -> Vec<Choice> {
         use Choice::*;
-        let mut all = if intro { vec![Deliver, Destinations, Free, Moon, Language, Music, Screen, Quit] } else { vec![Resume, Destinations, Moon, Home, Language, Music, Screen, Quit] };
+        let mut all = if intro { vec![Deliver, Destinations, Free, Moon, Language, Music, Screen, Credits, Quit] } else { vec![Resume, Destinations, Moon, Home, Language, Music, Screen, Credits, Quit] };
         if pad {
-            let at = all.len() - 2;
+            let at = all.len() - 3;
             all.splice(at..at, [Invert, Rumble]);
         }
         all
@@ -379,6 +389,9 @@ impl Game {
 
     /// Esc: del juego al menú, y del menú de vuelta al juego.
     pub fn title_back(&mut self) {
+        if self.credits.take().is_some() {
+            return;
+        }
         if self.title.as_ref().is_some_and(|m| !m.intro) {
             self.title = None;
         }
@@ -399,6 +412,7 @@ impl Game {
             Choice::Invert => if self.invert { t("Palanca: empujar sube", "Stick: push to climb") } else { t("Palanca: empujar baja", "Stick: push to dive") }.into(),
             Choice::Rumble => format!("{}: {}", t("Vibración", "Rumble"), if lang::english() && !self.rumble { "off" } else { on(self.rumble) }),
             Choice::Screen => t("Pantalla completa", "Full screen").into(),
+            Choice::Credits => t("Créditos", "Credits").into(),
             Choice::Quit => t("Salir", "Quit").into(),
         }
     }
@@ -413,13 +427,29 @@ impl Game {
         Some((s, line, [if m.intro { w * 0.06 } else { (w - pw) * 0.5 }, y.min(h - ph - 12.0 * s), pw, ph]))
     }
 
+    /// Izquierda y derecha: solo cuentan en los créditos.
+    pub fn title_side(&mut self, by: i32) {
+        if self.credits.is_some() {
+            self.title_move(by);
+        }
+    }
+
     pub fn title_move(&mut self, by: i32) {
+        if let Some(i) = self.credits.as_mut() {
+            *i = (*i as i32 + by).rem_euclid(credits::ITEMS as i32) as usize;
+            return;
+        }
         if let Some(m) = self.title.as_mut() {
             m.sel = (m.sel as i32 + by).rem_euclid(m.items.len() as i32) as usize;
         }
     }
 
     pub fn title_point(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
+        if let Some(i) = self.credits.as_mut() {
+            let hit = credits::at(x, y, w, h);
+            *i = hit.unwrap_or(*i);
+            return hit.is_some();
+        }
         let Some((s, line, [x0, y0, pw, _])) = self.title_grid(w, h) else { return false };
         let Some(m) = self.title.as_mut() else { return false };
         let k = ((y - y0 - 8.0 * s) / line).floor();
@@ -431,6 +461,13 @@ impl Game {
     }
 
     pub fn title_accept(&mut self) {
+        if let Some(i) = self.credits {
+            match credits::link(i) {
+                Some(url) => self.ask = Some(Ask::Open(url)),
+                None => self.credits = None,
+            }
+            return;
+        }
         let Some(m) = &self.title else { return };
         let c = m.items[m.sel];
         match c {
@@ -464,6 +501,7 @@ impl Game {
             Choice::Invert => self.invert = !self.invert,
             Choice::Rumble => self.rumble = !self.rumble,
             Choice::Screen => self.ask = Some(Ask::Screen),
+            Choice::Credits => self.credits = Some(0),
             Choice::Quit => self.ask = Some(Ask::Quit),
         }
     }
@@ -987,7 +1025,13 @@ impl Game {
                 hud.text(x, y, s2, hud::GOLD, text);
             }
         }
-        if let (Some(m), Some((s, line, f)), None) = (&self.title, self.title_grid(w as f32, h as f32), &self.menu) {
+        if let (Some(_), Some(sel)) = (&self.title, self.credits) {
+            let keys = self.pad.map_or_else(
+                || t("Enter abre la página · Esc vuelve", "Enter opens the page · Esc goes back").to_string(),
+                |p| format!("{} {} · {} {}", p.names()[0], t("abre la página", "opens the page"), p.names()[1], t("vuelve", "goes back")),
+            );
+            credits::draw(&mut hud, w as f32, h as f32, sel, &keys);
+        } else if let (Some(m), Some((s, line, f)), None) = (&self.title, self.title_grid(w as f32, h as f32), &self.menu) {
             if m.intro {
                 // Rótulo de bombillas sobre el menú.
                 let name = t("Trineo Nocturno", "Night Sleigh");
@@ -996,7 +1040,7 @@ impl Game {
                 hud.text(x + k * 0.6, y + k * 0.6, k, [0.10, 0.02, 0.01, 0.9], name);
                 hud.text(x, y, k, hud::GOLD, name);
             }
-            plaque(&mut hud, s, f);
+            hud.plaque(s, f);
             for (i, c) in m.items.iter().enumerate() {
                 let y = f[1] + 8.0 * s + i as f32 * line;
                 let on = i == m.sel;
@@ -1010,7 +1054,7 @@ impl Game {
         if let Some(m) = &self.menu {
             let grid = MenuGrid::new(w as f32, h as f32);
             let (col_w, [x0, y0, pw, ph]) = (grid.col_w, grid.frame);
-            plaque(&mut hud, s, [x0, y0, pw, ph]);
+            hud.plaque(s, [x0, y0, pw, ph]);
             let (tx, ty) = (x0 + pad * 2.0, y0 + pad * 2.0);
             hud.text(tx, ty, s, hud::GOLD, t("Cerca: volar", "Nearby: fly"));
             hud.text(tx + col_w, ty, s, hud::GOLD, t("Mundo: saltar", "World: jump"));
@@ -1031,12 +1075,5 @@ impl Game {
             hud.text(tx, y0 + ph - pad * 2.0 - 7.0 * s, s, hud::DIM, &self.pad.map_or_else(|| t("Flechas o mouse elegir · Enter o clic ir · M o Esc cerrar", "Arrows or mouse choose · Enter or click go · M or Esc close").to_string(), |p| { let [a, b, ..] = p.names(); format!("{} · {a} {} · {b} {}", t("Cruceta o palanca elegir", "D-pad or stick to choose"), t("ir", "go"), t("cerrar", "close")) }));
         }
         hud.verts
-    }
-}
-
-/// Placa de nogal con doble filo de latón, a juego con el tablero.
-fn plaque(hud: &mut Hud, s: f32, [x, y, w, h]: [f32; 4]) {
-    for (k, c) in [(5.0, [0.42, 0.26, 0.07, 1.0]), (3.0, [0.05, 0.02, 0.01, 1.0]), (2.0, [0.62, 0.40, 0.12, 1.0]), (1.0, [0.045, 0.018, 0.009, 1.0])] {
-        hud.rect(x - k * s, y - k * s, w + 2.0 * k * s, h + 2.0 * k * s, c);
     }
 }

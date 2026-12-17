@@ -9,7 +9,8 @@ use crate::font::{self, CAP};
 pub struct HudVertex {
     pub pos: [f32; 2],
     pub color: [f32; 4],
-    /// Lugar en el atlas de letras; negativo si es un rectángulo liso.
+    /// Lugar en el atlas de letras; negativo si es un rectángulo liso, y de 2 a 3
+    /// en la tira de imágenes.
     pub uv: [f32; 2],
 }
 
@@ -36,6 +37,25 @@ impl Hud {
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
         let p = |px: f32, py: f32| HudVertex { pos: [px / self.w * 2.0 - 1.0, 1.0 - py / self.h * 2.0], color, uv: [-1.0; 2] };
         let (a, b, c, d) = (p(x, y), p(x + w, y), p(x + w, y + h), p(x, y + h));
+        self.verts.extend([a, b, c, a, c, d]);
+    }
+
+    /// Placa de madera con filo de latón.
+    pub fn plaque(&mut self, s: f32, [x, y, w, h]: [f32; 4]) {
+        for (k, c) in [(5.0, [0.42, 0.26, 0.07, 1.0]), (3.0, [0.05, 0.02, 0.01, 1.0]), (2.0, [0.62, 0.40, 0.12, 1.0]), (1.0, [0.045, 0.018, 0.009, 1.0])] {
+            self.rect(x - k * s, y - k * s, w + 2.0 * k * s, h + 2.0 * k * s, c);
+        }
+    }
+
+    /// Cuadro `i` de los `n` de la tira de imágenes.
+    pub fn picture(&mut self, i: usize, n: usize, x: f32, y: f32, side: f32) {
+        // Las imágenes van de 2 a 3 en la coordenada horizontal.
+        let v = |a: f32, b: f32| HudVertex {
+            pos: [(x + a * side) / self.w * 2.0 - 1.0, 1.0 - (y + b * side) / self.h * 2.0],
+            color: [1.0; 4],
+            uv: [2.0 + (i as f32 + a) / n as f32, b],
+        };
+        let (a, b, c, d) = (v(0., 0.), v(1., 0.), v(1., 1.), v(0., 1.));
         self.verts.extend([a, b, c, a, c, d]);
     }
 

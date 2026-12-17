@@ -76,7 +76,8 @@ La palanca a la derecha del tablero se arrastra con el mouse: arriba corre más,
 frena, y hasta el fondo («Alto») el trineo se posa. En tierra, subirla lo hace despegar.
 
 También se juega con un control de Xbox, PlayStation o genérico; se puede conectar en
-cualquier momento.
+cualquier momento. La vibración se enciende en el menú; viene apagada porque hay controles que se
+desconectan con ella.
 
 | Control (Xbox / PlayStation) | Acción |
 |---|---|
@@ -139,6 +140,9 @@ cargo run --release
 
 El código se publica con licencia [Apache 2.0](LICENSE).
 
+- **Idea, dirección y pruebas**: [Eduardo Llaguno](https://www.linkedin.com/in/eduardollaguno/),
+  para [SesoLibre](https://SesoLibre.com) e [Iurefficient](https://Iurefficient.com).
+- **Programación**: Claude, de Anthropic.
 - **Mapas**: © colaboradores de [OpenStreetMap](https://www.openstreetmap.org/copyright)
   (ODbL), servidos por [OpenFreeMap](https://openfreemap.org) con el esquema
   © [OpenMapTiles](https://openmaptiles.org).

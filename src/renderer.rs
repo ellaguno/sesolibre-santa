@@ -440,6 +440,14 @@ fn letters(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
     tex.create_view(&Default::default())
 }
 
+/// Retrato y logotipos de los créditos.
+fn pictures(device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<wgpu::TextureView> {
+    let (w, h, px) = decode_figure(crate::credits::PICTURES)?;
+    let tex = texture(device, TexSpec { label: "creditos", size: (w as u32, h as u32, 1), format: wgpu::TextureFormat::Rgba8UnormSrgb, mips: 4, usage: SAMPLED });
+    upload_mips(queue, &tex, px, (w, h), 4);
+    Ok(tex.create_view(&Default::default()))
+}
+
 impl Renderer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, out_format: wgpu::TextureFormat, width: u32, height: u32, proj: Projection) -> anyhow::Result<Self> {
         use wgpu::{AddressMode::*, TextureViewDimension as Dim};
@@ -566,9 +574,9 @@ impl Renderer {
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32x2],
             })],
-            ..fullscreen("hud", &[&layouts.single], &m_hud, out_format)
+            ..fullscreen("hud", &[&layouts.orbs], &m_hud, out_format)
         });
-        let hud_bind = bind(device, "letras", &layouts.single, &[tex_view(&letters(device, queue)), wgpu::BindingResource::Sampler(&clamp_samp)]);
+        let hud_bind = bind(device, "letras", &layouts.orbs, &[tex_view(&letters(device, queue)), wgpu::BindingResource::Sampler(&clamp_samp), tex_view(&pictures(device, queue)?)]);
         let hud_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("letrero"),
             size: (HUD_MAX * std::mem::size_of::<crate::hud::HudVertex>()) as u64,

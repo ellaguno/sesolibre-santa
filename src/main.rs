@@ -5,6 +5,7 @@ mod audio;
 mod autopilot;
 mod camera;
 mod climate;
+mod credits;
 mod game;
 mod hud;
 mod places;
@@ -230,7 +231,7 @@ produce siempre el mismo resultado):
   --frames N --fps N --size ANCHOxALTO --cloud-steps N
   --fur N                 multiplica las capas de pelo de los renos (2 en video)
   --guion S:ACCION,...    acciones en ciertos segundos: arriba, abajo, enter, esc, destinos,
-                          aterrizar, piloto, manual, rutina, vista, luna (o de
+                          aterrizar, piloto, manual, rutina, vista, creditos, luna (o de
                           regreso), ovni, palanca=0..1, soltar
   --bench                 con --capture: mide ms por cuadro sin escribir archivos";
 

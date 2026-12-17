@@ -207,6 +207,13 @@ impl App {
         if let Some(ask) = self.game.ask.take() {
             match ask {
                 Ask::Screen => self.toggle_fullscreen(),
+                Ask::Open(url) => {
+                    // En pantalla completa el navegador quedaría tapado.
+                    if self.state.as_ref().is_some_and(|s| s.window.fullscreen().is_some()) {
+                        self.toggle_fullscreen();
+                    }
+                    crate::credits::open(url);
+                }
                 Ask::Quit => self.quit = true,
             }
         }
@@ -348,6 +355,8 @@ impl ApplicationHandler for App {
                             match code {
                                 KeyCode::ArrowUp | KeyCode::KeyW => g.title_move(-1),
                                 KeyCode::ArrowDown | KeyCode::KeyS => g.title_move(1),
+                                KeyCode::ArrowLeft | KeyCode::KeyA => g.title_side(-1),
+                                KeyCode::ArrowRight | KeyCode::KeyD => g.title_side(1),
                                 KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space if !event.repeat => g.title_accept(),
                                 KeyCode::Escape if !event.repeat => g.title_back(),
                                 _ => {}

@@ -3,13 +3,13 @@
 
 use gilrs::{
     ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Replay, Ticks},
-    Axis, Button, EventType, Gamepad, GamepadId, Gilrs,
+    Axis, Button, EventType, Gamepad, GamepadId, Gilrs, GilrsBuilder,
 };
 
 use crate::{
     flight::Controls,
     game::{Game, MENU_ROWS},
-    lang::t,
+    lang::{self, t},
 };
 
 /// Marca del control, para nombrar sus botones.
@@ -148,6 +148,19 @@ pub fn press(g: &mut Game, b: Button) {
     }
 }
 
+fn open(force: bool) -> Option<Gilrs> {
+    match GilrsBuilder::new().with_force_feedback(force).build() {
+        Ok(g) | Err(gilrs::Error::NotImplemented(g)) => Some(g),
+        Err(e) => {
+            log::warn!("sin controles de juego: {e}");
+            None
+        }
+    }
+}
+
+/// Un cable flojo se va y vuelve en un par de segundos: no vale la pena avisar.
+const BLINK: f32 = 4.0;
+
 pub struct Pads {
     gilrs: Option<Gilrs>,
     /// El último que se usó; los demás se ignoran.
@@ -157,29 +170,40 @@ pub struct Pads {
     hits: u32,
     /// La vibración dura mientras viva su efecto.
     buzz: Option<Effect>,
+    /// Abierto con vibración. Mantenerla abierta le manda órdenes sin parar al
+    /// control, y algunos se desconectan: solo se abre si el jugador la pide.
+    force: bool,
+    /// Segundos desde que se desconectó el que se usaba.
+    lost: Option<f32>,
 }
 
 impl Pads {
     pub fn new() -> Self {
-        let gilrs = match Gilrs::new() {
-            Ok(g) => Some(g),
-            Err(gilrs::Error::NotImplemented(g)) => Some(g),
-            Err(e) => {
-                log::warn!("sin controles de juego: {e}");
-                None
-            }
-        };
-        Self { gilrs, active: None, walk: Walk::default(), looking: false, hits: 0, buzz: None }
+        Self { gilrs: open(false), force: false, lost: None, active: None, walk: Walk::default(), looking: false, hits: 0, buzz: None }
     }
 
     /// Atiende los botones y devuelve los mandos de vuelo de este cuadro. Sin
     /// `focus` (la ventana no está al frente) no se hace caso a nada.
     pub fn step(&mut self, g: &mut Game, focus: bool, dt: f32) -> Controls {
+        if self.force != g.rumble {
+            (self.force, self.active, self.buzz) = (g.rumble, None, None);
+            self.gilrs = None;
+            self.gilrs = open(self.force);
+        }
         let Some(gilrs) = self.gilrs.as_mut() else { return Controls::default() };
+        if let Some(t) = self.lost.as_mut() {
+            *t += dt;
+            if *t > BLINK {
+                self.lost = None;
+                g.set_pad(None);
+                g.tell(lang::t("Control desconectado", "Controller unplugged"));
+            }
+        }
         if self.active.is_none() {
             if let Some((id, pad)) = gilrs.gamepads().next() {
                 log::info!("control de juego: {} ({:?})", pad.name(), Brand::of(&pad));
                 self.active = Some(id);
+                self.lost = None;
                 g.set_pad(Some(Brand::of(&pad)));
             }
         }
@@ -188,15 +212,16 @@ impl Pads {
                 EventType::Disconnected if self.active == Some(e.id) => {
                     self.active = None;
                     self.buzz = None;
-                    g.set_pad(None);
-                    g.tell(t("Control desconectado", "Controller unplugged"));
+                    self.lost = Some(0.0);
                 }
                 EventType::Connected => {
                     let pad = gilrs.gamepad(e.id);
                     log::info!("control de juego: {} ({:?})", pad.name(), Brand::of(&pad));
                     self.active = Some(e.id);
                     g.set_pad(Some(Brand::of(&pad)));
-                    g.tell(t("Control conectado", "Controller ready"));
+                    if self.lost.take().is_none() {
+                        g.tell(t("Control conectado", "Controller ready"));
+                    }
                 }
                 EventType::ButtonPressed(b, _) if focus => {
                     if self.active != Some(e.id) {
@@ -231,6 +256,8 @@ impl Pads {
             g.menu_move(down + right * MENU_ROWS as i32);
         } else if down != 0 {
             g.title_move(down);
+        } else if right != 0 {
+            g.title_side(right);
         }
 
         // La palanca derecha voltea la cabeza; al soltarla vuelve al frente.
@@ -356,6 +383,14 @@ mod tests {
         let was = g.flight.landing;
         press(&mut g, Button::South);
         assert_ne!(g.flight.landing, was);
+        // Créditos: del enlace se vuelve al menú, sin salir de él.
+        let mut g = game(true);
+        assert!(g.act("creditos"));
+        press(&mut g, Button::South);
+        assert!(matches!(g.ask.take(), Some(crate::game::Ask::Open(u)) if u.contains("linkedin")));
+        g.title_side(-1);
+        press(&mut g, Button::South);
+        assert!(g.ask.is_none() && g.in_title());
         // El menú de arranque no se cierra con el botón de regresar.
         let mut g = game(true);
         press(&mut g, Button::East);

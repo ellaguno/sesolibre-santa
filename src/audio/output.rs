@@ -1,7 +1,11 @@
 //! Salida de audio en vivo. El motor se prepara en otro hilo (decodificar las
 //! muestras tarda un momento) y empieza a sonar cuando está listo.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -13,6 +17,12 @@ pub struct Shared {
     pub scene: Scene,
 }
 
+/// Segundos de música calculados por adelantado: si la máquina se ocupa en otra
+/// cosa un momento, no se oye.
+const AHEAD: f32 = 0.12;
+/// Cuadros por tanda.
+const CHUNK: usize = 512;
+
 pub struct Output {
     pub shared: Arc<Mutex<Shared>>,
     _stream: cpal::Stream,
@@ -23,7 +33,18 @@ impl Output {
         let device = cpal::default_host().default_output_device().context("no hay dispositivo de salida de audio")?;
         let supported = device.default_output_config()?;
         let format = supported.sample_format();
-        let config: cpal::StreamConfig = supported.into();
+        let range = *supported.buffer_size();
+        #[allow(unused_mut)]
+        let mut config: cpal::StreamConfig = supported.into();
+        // En Linux el tamaño habitual deja muy poco margen.
+        #[cfg(target_os = "linux")]
+        if let cpal::SupportedBufferSize::Range { min, max } = range {
+            if min <= 2048 && max >= 4096 {
+                config.buffer_size = cpal::BufferSize::Fixed(2048);
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = range;
         let sr = config.sample_rate as f32;
         let channels = config.channels as usize;
         let shared = Arc::new(Mutex::new(Shared { engine: None, scene: Scene::default() }));
@@ -38,18 +59,41 @@ impl Output {
             Err(e) => log::warn!("sin música: {e:#}"),
         });
 
-        let for_stream = shared.clone();
-        let mut stereo: Vec<f32> = Vec::new();
-        let mut fill = move |frames: usize| -> Vec<f32> {
-            stereo.clear();
-            stereo.resize(frames * 2, 0.0);
-            if let Ok(mut s) = for_stream.lock() {
-                let scene = s.scene;
-                if let Some(e) = s.engine.as_mut() {
-                    e.render(&mut stereo, &scene);
+        // Un hilo calcula y la salida solo recoge lo que ya está listo.
+        let ring = Arc::new(Mutex::new(VecDeque::<f32>::new()));
+        let (from, to) = (Arc::downgrade(&shared), ring.clone());
+        std::thread::spawn(move || {
+            let mut block = vec![0.0f32; CHUNK * 2];
+            let want = ((sr * AHEAD) as usize).max(4096) * 2;
+            // Termina cuando se cierra la salida.
+            while let Some(shared) = from.upgrade() {
+                let mut ready = to.lock().map_or(0, |r| r.len());
+                while ready < want {
+                    block.fill(0.0);
+                    if let Ok(mut s) = shared.lock() {
+                        let scene = s.scene;
+                        if let Some(e) = s.engine.as_mut() {
+                            e.render(&mut block, &scene);
+                        }
+                    }
+                    if let Ok(mut r) = to.lock() {
+                        r.extend(&block);
+                    }
+                    ready += block.len();
+                }
+                drop(shared);
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        });
+        let fill = move |frames: usize| -> Vec<f32> {
+            let mut out = vec![0.0; frames * 2];
+            if let Ok(mut r) = ring.lock() {
+                let n = r.len().min(out.len());
+                for (o, s) in out.iter_mut().zip(r.drain(..n)) {
+                    *o = s;
                 }
             }
-            std::mem::take(&mut stereo)
+            out
         };
         let err = |e| log::warn!("audio: {e}");
         let stream = match format {
