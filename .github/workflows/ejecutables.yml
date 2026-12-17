@@ -29,7 +29,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config mesa-vulkan-drivers
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
       - name: Compilar
         run: |
           rustup toolchain install stable --profile minimal

@@ -4,6 +4,7 @@
 use glam::{DVec3, Quat, Vec3};
 
 use crate::{
+    pad::Brand,
     astro::Sky,
     climate,
     geo::{self, Projection},
@@ -61,6 +62,9 @@ enum Choice {
     Home,
     Language,
     Music,
+    /// Solo con un control conectado.
+    Invert,
+    Rumble,
     Screen,
     Quit,
 }
@@ -144,6 +148,11 @@ pub struct Game {
     pub places: Places,
     pub menu: Option<Menu>,
     pub show_hud: bool,
+    /// Control de juego conectado.
+    pad: Option<Brand>,
+    /// Empujar su palanca sube en vez de bajar.
+    pub invert: bool,
+    pub rumble: bool,
     /// Música encendida.
     pub music: bool,
     proj: Projection,
@@ -195,6 +204,9 @@ impl Game {
             head: (0.0, 0.0),
             lever_hold: None,
             moon_frame,
+            pad: None,
+            invert: false,
+            rumble: true,
             force_ufo: false,
             looking: false,
             menu: None,
@@ -202,7 +214,7 @@ impl Game {
             music: start.music && start.audio,
             proj,
             jump: None,
-            title: start.title.then(|| Title { items: Self::choices(true), sel: 0, intro: true }),
+            title: start.title.then(|| Title { items: Self::choices(true, false), sel: 0, intro: true }),
             ask: None,
             relabel: false,
             anchor: (0.0, 0.0),
@@ -331,14 +343,34 @@ impl Game {
 
     // -------------------------------------------------------- menú principal
 
-    fn choices(intro: bool) -> Vec<Choice> {
+    fn choices(intro: bool, pad: bool) -> Vec<Choice> {
         use Choice::*;
-        if intro { vec![Deliver, Destinations, Free, Moon, Language, Music, Screen, Quit] } else { vec![Resume, Destinations, Moon, Home, Language, Music, Screen, Quit] }
+        let mut all = if intro { vec![Deliver, Destinations, Free, Moon, Language, Music, Screen, Quit] } else { vec![Resume, Destinations, Moon, Home, Language, Music, Screen, Quit] };
+        if pad {
+            let at = all.len() - 2;
+            all.splice(at..at, [Invert, Rumble]);
+        }
+        all
     }
 
     pub fn open_title(&mut self) {
         self.menu = None;
-        self.title = Some(Title { items: Self::choices(false), sel: 0, intro: false });
+        self.title = Some(Title { items: Self::choices(false, self.pad.is_some()), sel: 0, intro: false });
+    }
+
+    /// Se conectó o desconectó un control: el menú muestra o quita sus opciones.
+    pub fn set_pad(&mut self, pad: Option<Brand>) {
+        self.pad = pad;
+        if let Some(m) = self.title.as_mut() {
+            let was = m.items[m.sel];
+            m.items = Self::choices(m.intro, pad.is_some());
+            m.sel = m.items.iter().position(|c| *c == was).unwrap_or(0);
+        }
+    }
+
+    /// Golpes recibidos y la fuerza del último.
+    pub fn hits(&self) -> (u32, f32) {
+        self.hits
     }
 
     pub fn in_title(&self) -> bool {
@@ -364,6 +396,8 @@ impl Game {
             Choice::Home => t("Volver al Polo Norte", "Back to the North Pole").into(),
             Choice::Language => t("Idioma: español", "Language: English").into(),
             Choice::Music => format!("{}: {}", t("Música", "Music"), if lang::english() && !self.music { "off" } else { on(self.music) }),
+            Choice::Invert => if self.invert { t("Palanca: empujar sube", "Stick: push to climb") } else { t("Palanca: empujar baja", "Stick: push to dive") }.into(),
+            Choice::Rumble => format!("{}: {}", t("Vibración", "Rumble"), if lang::english() && !self.rumble { "off" } else { on(self.rumble) }),
             Choice::Screen => t("Pantalla completa", "Full screen").into(),
             Choice::Quit => t("Salir", "Quit").into(),
         }
@@ -411,7 +445,8 @@ impl Game {
             Choice::Free => {
                 self.title = None;
                 self.auto = false;
-                self.notice = Some((t("Oprime L para despegar", "Press L to take off").into(), 8.0));
+                let key = self.pad.map_or("L", |p| p.names()[0]);
+                self.notice = Some((format!("{} {key} {}", t("Oprime", "Press"), t("para despegar", "to take off")), 8.0));
             }
             Choice::Moon => {
                 self.title = None;
@@ -426,6 +461,8 @@ impl Game {
                 self.relabel = true;
             }
             Choice::Music => self.music = !self.music,
+            Choice::Invert => self.invert = !self.invert,
+            Choice::Rumble => self.rumble = !self.rumble,
             Choice::Screen => self.ask = Some(Ask::Screen),
             Choice::Quit => self.ask = Some(Ask::Quit),
         }
@@ -912,6 +949,16 @@ impl Game {
                 format!("{} {:.0} m  {} {agl} m  {:.0} km/h  {} {:03.0}", t("Altitud", "Altitude"), pose.pos.y, t("suelo", "ground"), pose.speed * 3.6, t("rumbo", "heading"), pose.yaw.to_degrees().rem_euclid(360.0)),
             ));
             lines.push((hud::WHITE, format!("{}: {}", t("Regalos entregados", "Gifts delivered"), self.delivered(renderer))));
+            if let Some([a, b, x, y]) = self.pad.map(|p| p.names()) {
+                let [l, r] = if self.pad == Some(Brand::PlayStation) { ["L1", "R1"] } else { ["LB", "RB"] };
+                for text in [
+                    t("Control: palanca izquierda volar · derecha mirar · gatillos velocidad", "Controller: left stick fly · right look · triggers speed").to_string(),
+                    format!("{a} {} · {b} {} · {x} {} · {y} {}", t("aterrizar o despegar", "land or take off"), t("regresar", "back"), t("piloto", "pilot"), t("vista", "view")),
+                    format!("{l} turbo · {r} {} · {}", t("rutina", "routine"), t("cruceta: arriba destinos, abajo música · Start menú", "D-pad: up destinations, down music · Start menu")),
+                ] {
+                    lines.push((hud::DIM, text));
+                }
+            }
             for (es, en) in [
                 ("Mouse: botón izquierdo dirigir · derecho mirar · rueda velocidad", "Mouse: left button steer · right look · wheel speed"),
                 ("El tablero y la palanca se manejan con el mouse · botón central: vista", "Use the dashboard and the lever with the mouse · middle button: view"),
@@ -981,7 +1028,7 @@ impl Game {
             if m.near == 0 && self.proj.world == geo::World::Earth {
                 hud.text(tx, ty + 2.0 * line, s, hud::DIM, t("Buscando pueblos…", "Looking for towns…"));
             }
-            hud.text(tx, y0 + ph - pad * 2.0 - 7.0 * s, s, hud::DIM, t("Flechas o mouse elegir · Enter o clic ir · M o Esc cerrar", "Arrows or mouse choose · Enter or click go · M or Esc close"));
+            hud.text(tx, y0 + ph - pad * 2.0 - 7.0 * s, s, hud::DIM, &self.pad.map_or_else(|| t("Flechas o mouse elegir · Enter o clic ir · M o Esc cerrar", "Arrows or mouse choose · Enter or click go · M or Esc close").to_string(), |p| { let [a, b, ..] = p.names(); format!("{} · {a} {} · {b} {}", t("Cruceta o palanca elegir", "D-pad or stick to choose"), t("ir", "go"), t("cerrar", "close")) }));
         }
         hud.verts
     }

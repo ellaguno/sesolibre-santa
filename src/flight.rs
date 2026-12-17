@@ -21,6 +21,13 @@ pub struct Controls {
     pub land: bool,
 }
 
+impl Controls {
+    /// Alguien está moviendo los mandos.
+    pub fn active(&self) -> bool {
+        self.turn != 0.0 || self.climb != 0.0 || self.throttle != 0.0
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
     /// Desde el asiento del trineo.

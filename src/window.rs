@@ -80,6 +80,9 @@ struct App {
     game: Game,
     sound: Option<crate::audio::output::Output>,
     keys: HashSet<KeyCode>,
+    pads: crate::pad::Pads,
+    /// La ventana está al frente.
+    focused: bool,
     last_cursor: Option<(f64, f64)>,
     cursor: (f32, f32),
     /// Botón izquierdo apretado: de dónde salió el arrastre.
@@ -179,15 +182,23 @@ impl App {
         let (mx, my) = self.stick();
         let notch = if self.wheel.abs() > 1e-4 { self.wheel.signum() * (self.wheel.abs() / dt.max(1e-3)).min(1.0) } else { 0.0 };
         self.wheel -= notch * dt;
+        let music = self.game.music;
+        let pad = self.pads.step(&mut self.game, self.focused, dt);
+        if self.sound.is_none() {
+            self.game.music = music;
+        }
+        if pad.active() {
+            (self.mouse_fly, self.game.lever_hold) = (false, None);
+        }
         let controls = Controls {
-            turn: (self.axis(&[KeyD, ArrowRight], &[KeyA, ArrowLeft]) + mx).clamp(-1.0, 1.0),
-            climb: (self.axis(&[KeyS, ArrowDown], &[KeyW, ArrowUp]) + my).clamp(-1.0, 1.0),
-            throttle: (self.axis(&[KeyR], &[KeyF]) + notch).clamp(-1.0, 1.0),
-            boost: self.keys.contains(&ShiftLeft),
+            turn: (self.axis(&[KeyD, ArrowRight], &[KeyA, ArrowLeft]) + mx + pad.turn).clamp(-1.0, 1.0),
+            climb: (self.axis(&[KeyS, ArrowDown], &[KeyW, ArrowUp]) + my + pad.climb).clamp(-1.0, 1.0),
+            throttle: (self.axis(&[KeyR], &[KeyF]) + notch + pad.throttle).clamp(-1.0, 1.0),
+            boost: self.keys.contains(&ShiftLeft) || pad.boost,
             land: false,
         };
 
-        let flying = controls.turn != 0.0 || controls.climb != 0.0 || controls.throttle != 0.0;
+        let flying = controls.active();
         let controls = if self.game.menu.is_some() { Controls::default() } else { controls };
         if flying && self.game.menu.is_none() && !self.game.in_title() {
             // Tocar un mando le quita el trineo al piloto automático.
@@ -380,7 +391,13 @@ impl ApplicationHandler for App {
                     }
                 }
             }
+            WindowEvent::Focused(true) => {
+                log::debug!("ventana al frente");
+                self.focused = true;
+            }
             WindowEvent::Focused(false) => {
+                log::debug!("ventana sin foco");
+                self.focused = false;
                 self.keys.clear();
                 self.wheel = 0.0;
                 self.game.looking = false;
@@ -503,6 +520,8 @@ pub fn run(settings: Settings, start: Start, cloud_steps: u32) -> Result<()> {
         sound,
         start,
         keys: HashSet::new(),
+        pads: crate::pad::Pads::new(),
+        focused: true,
         last_cursor: None,
         cursor: (0.0, 0.0),
         drag: None,

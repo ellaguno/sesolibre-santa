@@ -75,6 +75,24 @@ hay botones de ayuda, vista, pantalla completa y aterrizar.
 La palanca a la derecha del tablero se arrastra con el mouse: arriba corre más, abajo
 frena, y hasta el fondo («Alto») el trineo se posa. En tierra, subirla lo hace despegar.
 
+También se juega con un control de Xbox, PlayStation o genérico; se puede conectar en
+cualquier momento.
+
+| Control (Xbox / PlayStation) | Acción |
+|---|---|
+| palanca izquierda | girar, subir (jalar) y bajar (empujar); se invierte en el menú |
+| palanca derecha | mirar alrededor |
+| gatillo derecho / izquierdo | acelerar / frenar |
+| `A` / cruz | aterrizar o despegar; aceptar en los menús |
+| `B` / círculo | regresar en los menús |
+| `X` / cuadrado | piloto automático sí / no |
+| `Y` / triángulo | cambiar de vista |
+| `LB` / `L1` | turbo |
+| `RB` / `R1` | siguiente rutina del piloto |
+| cruceta | recorrer menús; en vuelo, arriba destinos y abajo música |
+| `Start` / `Options` | menú principal |
+| `Select` / `Create` | ayuda y datos en pantalla |
+
 Se puede tocar el suelo o un tejado a cualquier velocidad: el trineo se posa ahí. Si choca
 contra un edificio se detiene y baja a la calle. Para despegar basta `L` o `S`.
 
@@ -104,12 +122,14 @@ A first-person Christmas Eve flight in Santa's sleigh over real cities and mount
 its own renderer. It starts at Santa's village at the North Pole; from the menu you can start
 delivering, pick a destination or fly to the Moon. The game follows your system language
 (`--lang en` forces English). Keys: arrows or `WASD` fly, `R`/`F` speed, `L` land or take off,
-`P` autopilot, `M` destinations, `V` view, `H` help, `F11` full screen, `Esc` menu. Builds for
+`P` autopilot, `M` destinations, `V` view, `H` help, `F11` full screen, `Esc` menu. Xbox, PlayStation
+and generic controllers work too. Builds for
 Windows, macOS and Linux are under **Releases**.
 
 ## Compilar
 
-Con [Rust](https://rustup.rs) estable; en Linux, además, `libasound2-dev` y `pkg-config`.
+Con [Rust](https://rustup.rs) estable; en Linux, además, `libasound2-dev`, `libudev-dev`
+y `pkg-config`.
 
 ```bash
 cargo run --release

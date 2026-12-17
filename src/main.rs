@@ -14,6 +14,7 @@ mod geo;
 mod lang;
 mod capture;
 mod noise;
+mod pad;
 mod renderer;
 mod space;
 mod team;
@@ -176,6 +177,9 @@ aterrizaje y viaje.
   L aterrizar aquí mismo, o despegar
     (tocar un mando quita el piloto; se puede tocar el suelo o un tejado a
      cualquier velocidad; para ir a la Luna, apuntarle y acelerar con R)
+  Control de juego: palanca izquierda vuela, derecha mira, gatillos velocidad,
+    A/cruz aterrizar, X/cuadrado piloto, Y/triángulo vista, LB turbo, RB rutina,
+    cruceta destinos y música, Start menú, Select ayuda
   B música sí/no · V cambiar de vista · H ayuda y datos en pantalla · Esc menú
 
 Juego:
