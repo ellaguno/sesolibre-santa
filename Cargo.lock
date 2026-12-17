@@ -2312,6 +2312,7 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 name = "trineo"
 version = "1.2.0"
 dependencies = [
+ "ab_glyph",
  "anyhow",
  "bytemuck",
  "cpal",

@@ -39,7 +39,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let base = t.rgb * in.tint.rgb;
     let n = normalize(in.normal);
     let v = normalize(-in.rel);
-    let moon = moon_light(in.rel.y + G.cam_pos.y);
+    let moon = ship_light(in.rel.y + G.cam_pos.y);
     var light = moon * max(dot(n, G.moon_dir.xyz), 0.0) / PI + sample_sky(normalize(n + vec3<f32>(0.0, 1.2, 0.0))) * 1.5;
     var spec = moon * pow(max(dot(n, normalize(G.moon_dir.xyz + v)), 0.0), 120.0);
     for (var i = 0; i < 3; i++) {

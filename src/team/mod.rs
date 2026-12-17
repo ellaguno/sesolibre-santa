@@ -19,7 +19,7 @@ const SLEIGH_BODY: usize = 8;
 const RIBBON_BODY: usize = 9;
 /// Capas de pelo por fila, de la más cercana al trineo a la más lejana.
 const FUR_LAYERS: [f32; 4] = [12.0, 9.0, 7.0, 5.0];
-const RIBBON_VERTS: usize = 2048;
+const RIBBON_VERTS: usize = 6144;
 
 /// Postura del trineo en el mundo. `yaw` 0 mira al norte (-Z) y crece hacia el
 /// este; `roll` positivo inclina a la derecha.
@@ -325,6 +325,15 @@ impl Team {
         }
         for (i, r) in sleigh::REINS.iter().enumerate() {
             ribbon(&sagging(rel(s.to_world(*r)), collars[i], 0.22, 12), 0.022);
+        }
+        // La palanca del tablero, que se mueve.
+        let o = rel(s.pos);
+        for v in panel::lever_mesh(self.needles.lever) {
+            let n = q * Vec3::new(v.normal[0] as f32, v.normal[1] as f32, v.normal[2] as f32);
+            let mut v = v;
+            v.pos = (o + q * Vec3::from_array(v.pos)).to_array();
+            v.normal = [n.x as i8, n.y as i8, n.z as i8, 0];
+            verts.push(v);
         }
         verts.truncate(RIBBON_VERTS);
         self.ribbon_count = verts.len() as u32;

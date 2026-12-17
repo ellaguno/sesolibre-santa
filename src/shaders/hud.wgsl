@@ -1,15 +1,20 @@
-// Letrero: rectángulos de color sobre la imagen final.
+// Letrero: rectángulos de color y letras del atlas, sobre la imagen final.
+@group(0) @binding(0) var letters: texture_2d<f32>;
+@group(0) @binding(1) var letters_samp: sampler;
+
 struct V {
     @builtin(position) pos: vec4f,
     @location(0) color: vec4f,
+    @location(1) uv: vec2f,
 }
 
 @vertex
-fn vs(@location(0) pos: vec2f, @location(1) color: vec4f) -> V {
-    return V(vec4f(pos, 0.0, 1.0), color);
+fn vs(@location(0) pos: vec2f, @location(1) color: vec4f, @location(2) uv: vec2f) -> V {
+    return V(vec4f(pos, 0.0, 1.0), color, uv);
 }
 
 @fragment
 fn fs(v: V) -> @location(0) vec4f {
-    return v.color;
+    let cover = textureSampleBias(letters, letters_samp, v.uv, -0.4).r;
+    return vec4f(v.color.rgb, v.color.a * select(cover, 1.0, v.uv.x < 0.0));
 }

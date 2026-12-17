@@ -1,7 +1,7 @@
 //! El juego: une vuelo, piloto automático, destinos y letrero. Lo usan igual
 //! la ventana y la captura de video.
 
-use glam::DVec3;
+use glam::{DVec3, Quat, Vec3};
 
 use crate::{
     astro::Sky,
@@ -9,6 +9,7 @@ use crate::{
     geo::{self, Projection},
     lang::{self, t},
     space::{self, Heavens},
+    ufo,
     team::{panel::{self, Button, Dash, Figure}, SleighPose},
     autopilot::{Autopilot, Routine, World},
     camera::Camera,
@@ -45,6 +46,8 @@ struct Jump {
     lat: f64,
     lon: f64,
     arrive: Arrival,
+    /// Paso continuo entre el cielo y el astro: sin cortinilla.
+    seamless: bool,
 }
 
 /// Opciones del menú principal.
@@ -103,8 +106,8 @@ struct MenuGrid {
 impl MenuGrid {
     fn new(w: f32, h: f32) -> Self {
         let s = (h / 400.0).round().max(1.0);
-        let (line, pad, col_w) = (10.0 * s, 6.0 * s, 23.0 * 6.0 * s);
-        let (pw, ph) = (col_w * 3.0 + pad * 4.0, (MENU_ROWS as f32 + 5.0) * line + pad * 4.0);
+        let (line, pad, col_w) = (13.0 * s, 6.0 * s, 142.0 * s);
+        let (pw, ph) = (col_w * 3.0 + pad * 4.0, (MENU_ROWS as f32 + 4.0) * line + pad * 4.0);
         Self { s, line, pad, col_w, frame: [(w - pw) * 0.5, (h - ph) * 0.5, pw, ph] }
     }
 
@@ -130,6 +133,12 @@ pub struct Game {
     fov: f32,
     /// Giro de la cabeza en el asiento (yaw, pitch).
     pub head: (f32, f32),
+    /// Mano en la palanca de velocidad, y dónde la lleva.
+    pub lever_hold: Option<f32>,
+    /// Giro del cielo terrestre al de la Luna, para que el paso no se note.
+    moon_frame: Quat,
+    /// Que asome un ovni ya mismo.
+    force_ufo: bool,
     /// El usuario está mirando alrededor con el ratón.
     pub looking: bool,
     pub places: Places,
@@ -169,6 +178,7 @@ fn origin_pose() -> SleighPose {
 impl Game {
     pub fn new(settings: Settings, start: &Start) -> Self {
         let proj = Projection::of(start.world, settings.lat, settings.lon);
+        let moon_frame = space::frame(&settings.sky(0.0));
         let parked = start.sleigh.is_none() && start.world == geo::World::Pole;
         let frozen = start.sleigh.is_some() && start.routine.is_none() && start.frozen;
         Self {
@@ -183,6 +193,9 @@ impl Game {
             view: start.view,
             fov: start.fov,
             head: (0.0, 0.0),
+            lever_hold: None,
+            moon_frame,
+            force_ufo: false,
             looking: false,
             menu: None,
             show_hud: start.hud,
@@ -200,7 +213,7 @@ impl Game {
             place_name: String::new(),
             delivered_before: 0,
             clock: 0.0,
-            notice: if start.frozen { None } else { Some((t("OPRIME H: AYUDA", "PRESS H: HELP").into(), 10.0)) },
+            notice: if start.frozen { None } else { Some((t("Oprime H para ver la ayuda", "Press H for help").into(), 10.0)) },
         }
     }
 
@@ -211,11 +224,11 @@ impl Game {
     /// Cielo y luz del mundo en que se vuela.
     pub fn sky(&self, time: f32) -> Sky {
         let sky = self.settings.sky(time);
-        if self.proj.world == geo::World::Moon { space::moon_sky(&sky) } else { sky }
+        if self.proj.world == geo::World::Moon { space::moon_sky(&sky, self.moon_frame, self.flight.pose.pos.y) } else { sky }
     }
 
     pub fn heavens(&self, time: f32) -> Heavens {
-        space::heavens(self.proj.world, self.flight.pose.pos, self.anchor, &self.settings.sky(time), self.settings.moon_scale, self.settings.lat, self.settings.lon, self.fade)
+        space::heavens(self.proj.world, self.flight.pose.pos, self.anchor, &self.settings.sky(time), self.settings.moon_scale, self.settings.lat, self.settings.lon, self.fade, self.moon_frame)
     }
 
     pub fn camera(&self) -> Camera {
@@ -257,15 +270,22 @@ impl Game {
     }
 
     fn go(&mut self, name: &str, lat: f64, lon: f64) {
-        self.jump = Some(Jump { name: places::plain(places::local(name)), world: geo::World::Earth, lat, lon, arrive: Arrival::Sky(380.0) });
+        self.jump = Some(Jump { name: places::local(name).to_string(), world: geo::World::Earth, lat, lon, arrive: Arrival::Sky(380.0), seamless: false });
     }
 
     fn go_world(&mut self, world: geo::World) {
         let (lat, lon) = (self.settings.lat, self.settings.lon);
         self.jump = Some(match world {
-            geo::World::Moon => Jump { name: t("LA LUNA", "THE MOON").into(), world, lat, lon, arrive: Arrival::Sky(6000.0) },
-            _ => Jump { name: t("EL POLO NORTE", "THE NORTH POLE").into(), world: geo::World::Pole, lat: 89.9, lon, arrive: Arrival::Parked },
+            geo::World::Moon => Jump { name: t("la Luna", "the Moon").into(), world, lat, lon, arrive: Arrival::Sky(6000.0), seamless: false },
+            _ => Jump { name: t("el Polo Norte", "the North Pole").into(), world: geo::World::Pole, lat: 89.9, lon, arrive: Arrival::Parked, seamless: false },
         });
+    }
+
+    /// A la Luna, o de regreso si ya se está en ella.
+    fn voyage(&mut self) {
+        self.auto = true;
+        self.pilot = Autopilot::new(Routine::Moon);
+        self.pilot.airless = self.proj.world == geo::World::Moon;
     }
 
     /// Posarse aquí mismo; en tierra, despegar.
@@ -297,6 +317,13 @@ impl Game {
             "manual" => self.auto = false,
             "rutina" => self.next_routine(),
             "vista" => self.view = self.view.next(),
+            w if w.starts_with("palanca=") => match w[8..].parse() {
+                Ok(f) => self.set_lever(f),
+                Err(_) => return false,
+            },
+            "luna" => self.voyage(),
+            "ovni" => self.force_ufo = true,
+            "soltar" => self.lever_hold = None,
             _ => return false,
         }
         true
@@ -326,18 +353,19 @@ impl Game {
     }
 
     fn choice_text(&self, c: Choice) -> String {
-        let on = |b: bool| if b { t("SI", "ON") } else { "NO" };
+        let on = |b: bool| if b { t("sí", "on") } else { "no" };
         match c {
-            Choice::Resume => t("CONTINUAR", "CONTINUE").into(),
-            Choice::Deliver => t("EMPEZAR EL REPARTO", "START DELIVERING").into(),
-            Choice::Destinations => t("ELEGIR DESTINO", "CHOOSE A DESTINATION").into(),
-            Choice::Free => t("VUELO LIBRE DESDE EL POLO", "FREE FLIGHT FROM THE POLE").into(),
-            Choice::Moon => t("VIAJE A LA LUNA", "FLY TO THE MOON").into(),
-            Choice::Home => t("VOLVER AL POLO NORTE", "BACK TO THE NORTH POLE").into(),
-            Choice::Language => t("IDIOMA: ESPANOL", "LANGUAGE: ENGLISH").into(),
-            Choice::Music => format!("{}: {}", t("MUSICA", "MUSIC"), if lang::english() && !self.music { "OFF" } else { on(self.music) }),
-            Choice::Screen => t("PANTALLA COMPLETA", "FULL SCREEN").into(),
-            Choice::Quit => t("SALIR", "QUIT").into(),
+            Choice::Resume => t("Continuar", "Continue").into(),
+            Choice::Deliver => t("Empezar el reparto", "Start delivering").into(),
+            Choice::Destinations => t("Elegir destino", "Choose a destination").into(),
+            Choice::Free => t("Vuelo libre desde el Polo", "Free flight from the Pole").into(),
+            Choice::Moon if self.proj.world == geo::World::Moon => t("Viaje a la Tierra", "Fly to Earth").into(),
+            Choice::Moon => t("Viaje a la Luna", "Fly to the Moon").into(),
+            Choice::Home => t("Volver al Polo Norte", "Back to the North Pole").into(),
+            Choice::Language => t("Idioma: español", "Language: English").into(),
+            Choice::Music => format!("{}: {}", t("Música", "Music"), if lang::english() && !self.music { "off" } else { on(self.music) }),
+            Choice::Screen => t("Pantalla completa", "Full screen").into(),
+            Choice::Quit => t("Salir", "Quit").into(),
         }
     }
 
@@ -383,14 +411,11 @@ impl Game {
             Choice::Free => {
                 self.title = None;
                 self.auto = false;
-                self.notice = Some((t("OPRIME L: DESPEGAR", "PRESS L: TAKE OFF").into(), 8.0));
+                self.notice = Some((t("Oprime L para despegar", "Press L to take off").into(), 8.0));
             }
             Choice::Moon => {
                 self.title = None;
-                if self.proj.world != geo::World::Moon {
-                    self.auto = true;
-                    self.pilot = Autopilot::new(Routine::Moon);
-                }
+                self.voyage();
             }
             Choice::Home => {
                 self.title = None;
@@ -406,16 +431,48 @@ impl Game {
         }
     }
 
+    /// Rayo del cursor (píxeles de una ventana de w×h) en el espacio del trineo.
+    fn ray(&self, x: f32, y: f32, w: f32, h: f32) -> (glam::Vec3, glam::Vec3) {
+        let cam = self.camera();
+        let ndc = glam::Vec3::new(x / w * 2.0 - 1.0, 1.0 - y / h * 2.0, 1.0);
+        let dir = cam.view_proj_relative(w / h).inverse().project_point3(ndc).normalize();
+        let back = self.flight.pose.rotation().inverse();
+        (back * (cam.pos - self.flight.pose.pos).as_vec3(), back * dir)
+    }
+
+    /// Arrastra la palanca hasta el cursor.
+    pub fn drag_lever(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let (from, dir) = self.ray(x, y, w, h);
+        if let Some(f) = panel::lever(from, dir) {
+            self.set_lever(f);
+        }
+    }
+
+    /// Alto total es aterrizar; desde tierra, empujarla es despegar.
+    pub fn set_lever(&mut self, f: f32) {
+        let f = if f < 0.05 { 0.0 } else { f };
+        self.lever_hold = Some(f);
+        self.auto = false;
+        let fly = &mut self.flight;
+        if f == 0.0 {
+            fly.cruise = 0.0;
+            fly.landing = !fly.grounded && !self.outer;
+        } else {
+            if fly.grounded {
+                fly.hop();
+            }
+            fly.landing = false;
+            fly.cruise = panel::speed_at(f) / 3.6;
+        }
+    }
+
     /// Botón del tablero bajo el cursor (píxeles de una ventana de w×h).
     pub fn button_at(&self, x: f32, y: f32, w: f32, h: f32) -> Option<Button> {
         if self.view != View::Seat || self.menu.is_some() || self.title.is_some() {
             return None;
         }
-        let cam = self.camera();
-        let ndc = glam::Vec3::new(x / w * 2.0 - 1.0, 1.0 - y / h * 2.0, 1.0);
-        let dir = cam.view_proj_relative(w / h).inverse().project_point3(ndc).normalize();
-        let back = self.flight.pose.rotation().inverse();
-        panel::pick(back * (cam.pos - self.flight.pose.pos).as_vec3(), back * dir)
+        let (from, dir) = self.ray(x, y, w, h);
+        panel::pick(from, dir)
     }
 
     /// Oprime un botón del tablero. La pantalla completa la atiende la ventana.
@@ -428,6 +485,7 @@ impl Game {
             Button::View => self.view = self.view.next(),
             Button::Help => self.show_hud = !self.show_hud,
             Button::Land => self.land(),
+            Button::Lever(f) => self.set_lever(f),
             Button::Speed(kmh) if !self.flight.grounded => {
                 self.auto = false;
                 self.flight.cruise = (kmh / 3.6).max(0.0);
@@ -455,7 +513,7 @@ impl Game {
             Routine::Land => Routine::Travel,
             Routine::Travel | Routine::Moon => Routine::Deliver,
         };
-        let next = if self.proj.world == geo::World::Moon && !matches!(next, Routine::Skim | Routine::Land) { Routine::Skim } else { next };
+        let next = if self.proj.world == geo::World::Moon && !matches!(next, Routine::Skim | Routine::Deliver | Routine::Land) { Routine::Skim } else { next };
         // En tierra el aterrizaje tiene que terminar con su despegue.
         if !self.flight.grounded {
             self.pilot = Autopilot::new(next);
@@ -474,12 +532,12 @@ impl Game {
         near.sort_by(|a, b| dist(a.pos).total_cmp(&dist(b.pos)));
         let mut entries: Vec<Entry> = near
             .iter()
-            .map(|p| Entry { label: p.name.chars().take(15).collect(), detail: format!("{:.0} KM", dist(p.pos) / 1000.0), target: Target::Fly(p.pos) })
+            .map(|p| Entry { label: p.name.chars().take(26).collect(), detail: format!("{:.0} km", dist(p.pos) / 1000.0), target: Target::Fly(p.pos) })
             .collect();
         let near = entries.len();
-        entries.push(Entry { label: t("POLO NORTE", "NORTH POLE").into(), detail: String::new(), target: Target::World(geo::World::Pole) });
-        entries.push(Entry { label: t("LA LUNA", "THE MOON").into(), detail: String::new(), target: Target::World(geo::World::Moon) });
-        entries.extend(places::WORLD.iter().map(|&(n, lat, lon)| Entry { label: places::plain(places::local(n)), detail: String::new(), target: Target::Jump(lat, lon) }));
+        entries.push(Entry { label: t("Polo Norte", "North Pole").into(), detail: String::new(), target: Target::World(geo::World::Pole) });
+        entries.push(Entry { label: t("Luna", "Moon").into(), detail: String::new(), target: Target::World(geo::World::Moon) });
+        entries.extend(places::WORLD.iter().map(|&(n, lat, lon)| Entry { label: places::local(n).to_string(), detail: String::new(), target: Target::Jump(lat, lon) }));
         let sel = self.menu.as_ref().map_or(0, |m| m.sel.min(entries.len() - 1));
         self.menu = Some(Menu { entries, near, sel });
     }
@@ -496,7 +554,7 @@ impl Game {
         let g = MenuGrid::new(w, h);
         let hit = (0..m.entries.len()).find(|&i| {
             let (cx, cy) = g.cell(i, m.near);
-            x >= cx - 2.0 * g.s && x < cx + g.col_w - 6.0 * g.s && y >= cy - 1.5 * g.s && y < cy - 1.5 * g.s + g.line
+            x >= cx - 2.0 * g.s && x < cx + g.col_w - 6.0 * g.s && y >= cy - 3.0 * g.s && y < cy - 3.0 * g.s + g.line
         });
         if let Some(i) = hit {
             m.sel = i;
@@ -512,14 +570,14 @@ impl Game {
             Target::Fly(p) => {
                 self.auto = true;
                 if self.flight.grounded {
-                    self.notice = Some((t("DESPEGA PRIMERO", "TAKE OFF FIRST").into(), 4.0));
+                    self.notice = Some((t("Despega primero", "Take off first").into(), 4.0));
                 } else {
                     self.pilot.travel_to(e.label.clone(), p);
                 }
             }
             Target::Jump(lat, lon) => {
                 self.auto = true;
-                self.jump = Some(Jump { name: e.label.clone(), world: geo::World::Earth, lat, lon, arrive: Arrival::Sky(380.0) });
+                self.jump = Some(Jump { name: e.label.clone(), world: geo::World::Earth, lat, lon, arrive: Arrival::Sky(380.0), seamless: false });
             }
             Target::World(w) => self.go_world(w),
         }
@@ -563,9 +621,12 @@ impl Game {
                 }
             }
         }
-        self.outer = j.world != geo::World::Moon && self.flight.pose.pos.y > space::SPACE;
+        self.outer = j.world != geo::World::Moon && space::altitude(self.flight.pose.pos, self.anchor) > space::SPACE;
+        if j.world == geo::World::Moon && !j.seamless {
+            self.moon_frame = space::frame(&self.settings.sky(self.clock));
+        }
         if !j.name.is_empty() {
-            self.notice = Some((format!("{} {}", t("RUMBO A", "BOUND FOR"), j.name), 6.0));
+            self.notice = Some((format!("{} {}", t("Rumbo a", "Bound for"), j.name), 6.0));
         }
     }
 
@@ -574,19 +635,26 @@ impl Game {
     fn speed_limit(&self, moon_gap: f64) -> f32 {
         let p = &self.flight.pose;
         let alt = if self.proj.world == geo::World::Moon { p.pos.y } else { space::altitude(p.pos, self.anchor) };
-        (2000.0 + 1.5 * alt.max(0.0)).min(2000.0 + 0.4 * moon_gap) as f32
+        // De regreso se frena antes, para ver crecer la Tierra.
+        let down = space::homeward(p.pos, self.anchor).normalize_or_zero().as_vec3().dot(p.rotation() * Vec3::NEG_Z);
+        let gain = if self.outer && down > 0.0 { 1.5 - 1.12 * (down as f64 * 2.0).min(1.0) } else { 1.5 };
+        (2000.0 + gain * alt.max(0.0)).min(2000.0 + 0.4 * moon_gap) as f32
     }
 
     /// Paso de un mundo a otro según la altura.
     fn cross(&mut self, moon: DVec3, moon_gap: f64) {
         let p = self.flight.pose;
         if self.proj.world == geo::World::Moon {
-            if p.pos.y > 150_000.0 {
-                // De vuelta al espacio, con la Tierra de frente.
-                let d = moon.normalize();
-                let mut q = flight::start(d * (moon.length() - space::MOON_ARRIVAL * 8.0), (-d.x).atan2(d.z) as f32, -(d.y as f32).asin());
-                q.speed = 400_000.0;
-                self.jump = Some(Jump { name: t("LA TIERRA", "EARTH").into(), world: geo::World::Earth, lat: self.settings.lat.clamp(-80.0, 80.0), lon: self.settings.lon, arrive: Arrival::Pose(q) });
+            if p.pos.y > space::MOON_EXIT {
+                // De vuelta al espacio: la misma vista, medida desde la Tierra.
+                let sky = self.settings.sky(self.clock);
+                let (center, radius) = space::moon(DVec3::ZERO, (0.0, 0.0), &sky, self.settings.moon_scale);
+                let back = self.moon_frame.inverse();
+                let mut q = space::turned(&p, back);
+                q.pos = center + (back * Vec3::Y).as_dvec3() * (radius * (1.0 + p.pos.y / geo::MOON_RADIUS_M));
+                q.speed *= self.settings.moon_scale;
+                let world = if self.settings.lat > 85.0 { geo::World::Pole } else { geo::World::Earth };
+                self.jump = Some(Jump { name: t("la Tierra", "Earth").into(), world, lat: self.settings.lat, lon: self.settings.lon, arrive: Arrival::Pose(q), seamless: true });
             }
             return;
         }
@@ -600,24 +668,30 @@ impl Game {
             if self.proj.world == geo::World::Earth && p.pos.y < space::SPACE * 0.45 && p.pos.x.hypot(p.pos.z) > 700_000.0 {
                 let (lat, lon) = self.proj.lat_lon(p.pos.x, p.pos.z);
                 let q = SleighPose { pos: DVec3::new(0.0, p.pos.y.max(5000.0), 0.0), ..p };
-                self.jump = Some(Jump { name: String::new(), world: geo::World::Earth, lat, lon, arrive: Arrival::Pose(q) });
+                self.jump = Some(Jump { name: String::new(), world: geo::World::Earth, lat, lon, arrive: Arrival::Pose(q), seamless: false });
             }
             return;
         }
-        if moon_gap < space::MOON_ARRIVAL {
-            let mut q = flight::start(DVec3::new(0.0, 46_000.0, 0.0), 0.6, -0.42);
-            q.speed = 9000.0;
-            self.jump = Some(Jump { name: t("LA LUNA", "THE MOON").into(), world: geo::World::Moon, lat: self.settings.lat, lon: self.settings.lon, arrive: Arrival::Pose(q) });
+        if moon_gap < space::MOON_ARRIVAL && (p.rotation() * Vec3::NEG_Z).dot(moon.as_vec3()) > 0.0 {
+            // La esfera que ya llena la vista pasa a ser el suelo: se gira el
+            // mundo para que quede debajo y se conserva todo lo demás.
+            self.moon_frame = Quat::from_rotation_arc(moon.normalize().as_vec3(), Vec3::NEG_Y);
+            let scale = self.settings.moon_scale;
+            let mut q = space::turned(&p, self.moon_frame);
+            q.pos = DVec3::new(0.0, moon_gap / scale as f64, 0.0);
+            q.speed /= scale;
+            self.jump = Some(Jump { name: t("la Luna", "the Moon").into(), world: geo::World::Moon, lat: self.settings.lat, lon: self.settings.lon, arrive: Arrival::Pose(q), seamless: true });
         } else if alt < space::SPACE * 0.9 {
             let drift = (p.pos.x - self.anchor.0).hypot(p.pos.z - self.anchor.1);
             if drift < 60_000.0 {
                 self.outer = false;
+                self.place_name.clear();
                 return;
             }
             let (lat, lon) = space::below(p.pos, self.anchor, self.settings.lat, self.settings.lon);
             let mut q = flight::start(DVec3::new(0.0, 60_000.0, 0.0), p.yaw, -0.5);
             q.speed = 6000.0;
-            self.jump = Some(Jump { name: String::new(), world: geo::World::Earth, lat: lat.clamp(-82.0, 82.0), lon, arrive: Arrival::Pose(q) });
+            self.jump = Some(Jump { name: String::new(), world: geo::World::Earth, lat: lat.clamp(-82.0, 82.0), lon, arrive: Arrival::Pose(q), seamless: false });
         }
     }
 
@@ -627,7 +701,7 @@ impl Game {
     pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, renderer: &mut Renderer, manual: &Controls, dt: f32, time: f32, block: bool) -> Camera {
         if block {
             self.fade = 1.0;
-        } else if self.jump.is_some() {
+        } else if self.jump.as_ref().is_some_and(|j| !j.seamless) {
             self.fade = (self.fade - dt * 2.2).max(0.0);
         } else {
             // El telón se abre cuando el mundo nuevo ya está ahí.
@@ -640,7 +714,7 @@ impl Game {
         if std::mem::take(&mut self.relabel) {
             renderer.team.repaint(device, queue);
         }
-        if self.fade <= 0.0 || block {
+        if self.fade <= 0.0 || block || self.jump.as_ref().is_some_and(|j| j.seamless) {
             if let Some(j) = self.jump.take() {
                 self.arrive(device, queue, renderer, j);
             }
@@ -674,8 +748,11 @@ impl Game {
                     cloud_top: self.settings.cloud_base + 1400.0,
                     moon_dir: self.settings.sky(time).moon_dir,
                     moon: (self.proj.world != geo::World::Moon).then_some(moon),
-                    home: outer.then(|| space::earth(self.flight.pose.pos, self.anchor)),
+                    home: outer.then(|| space::homeward(self.flight.pose.pos, self.anchor)),
+                    moon_near: (moon_gap / radius) as f32,
+                    leave: space::leave(self.moon_frame),
                 };
+                self.pilot.airless = self.proj.world == geo::World::Moon;
                 self.pilot.step(&self.flight, &world, dt)
             } else {
                 *manual
@@ -717,23 +794,41 @@ impl Game {
             geo::World::Moon => (0.0, 0.0),
             _ => climate::snow(lat, lon, self.settings.unix_start),
         };
+        if !self.frozen || self.force_ufo {
+            let p = &self.flight.pose;
+            let zone = if outer {
+                ufo::Where::Space
+            } else if self.proj.world == geo::World::Moon {
+                ufo::Where::Moon
+            } else if p.pos.y < 4000.0 && (self.proj.world == geo::World::Pole && p.pos.x.hypot(p.pos.z) < 1500.0 || self.places.nearest(p.pos).is_some_and(|t| (t.pos.x - p.pos.x).hypot(t.pos.z - p.pos.z) < [6000.0, 3500.0, 2000.0][t.rank.min(2) as usize])) {
+                ufo::Where::Town
+            } else {
+                ufo::Where::Wild
+            };
+            if std::mem::take(&mut self.force_ufo) {
+                renderer.ufos.summon();
+            }
+            let terrain = &renderer.terrain;
+            let ground = |x: f64, z: f64| if outer { None } else { terrain.height_at(x, z) };
+            renderer.ufos.update(queue, self.camera().pos, p, zone, &ground, dt, time);
+        }
         renderer.team.dash = self.dash(renderer);
         self.places.update(self.flight.pose.pos);
         let gap = |m: f64| match (m / 1000.0) as u64 {
-            k if k >= 1000 => format!("{},{:03} KM", k / 1000, k % 1000),
-            k => format!("{k} KM"),
+            k if k >= 1000 => format!("{},{:03} km", k / 1000, k % 1000),
+            k => format!("{k} km"),
         };
         if self.outer {
             let alt = space::altitude(self.flight.pose.pos, self.anchor);
-            self.place_name = if moon_gap < alt { format!("{} {}", t("LUNA", "MOON"), gap(moon_gap)) } else { format!("{} {}", t("TIERRA", "EARTH"), gap(alt)) };
+            self.place_name = if moon_gap < alt { format!("{} {}", t("Luna a", "Moon"), gap(moon_gap)) } else { format!("{} {}", t("Tierra a", "Earth"), gap(alt)) };
         } else if self.proj.world == geo::World::Moon {
-            self.place_name = t("EN LA LUNA", "ON THE MOON").into();
+            self.place_name = t("En la Luna", "On the Moon").into();
         } else if self.proj.world == geo::World::Pole {
             let d = self.flight.pose.pos.x.hypot(self.flight.pose.pos.z);
-            self.place_name = if d < 1500.0 { t("ALDEA DE SANTA", "SANTA'S VILLAGE").into() } else { format!("{} {}", t("ALDEA A", "VILLAGE"), gap(d)) };
+            self.place_name = if d < 1500.0 { t("Aldea de Santa", "Santa's village").into() } else { format!("{} {}", t("Aldea a", "Village"), gap(d)) };
         } else if let Some(p) = self.places.nearest(self.flight.pose.pos) {
             let d = (p.pos.x - self.flight.pose.pos.x).hypot(p.pos.z - self.flight.pose.pos.z);
-            self.place_name = if d < 3500.0 { format!("{} {}", t("SOBRE", "OVER"), p.name) } else { format!("{} {} {:.0} KM", p.name, t("A", "-"), d / 1000.0) };
+            self.place_name = if d < 3500.0 { format!("{} {}", t("Sobre", "Over"), p.name) } else { format!("{} {} {:.0} km", p.name, t("a", "·"), d / 1000.0) };
         }
         camera
     }
@@ -743,19 +838,21 @@ impl Game {
         let p = &self.flight.pose;
         let going = self.pilot.destination.as_ref().filter(|_| self.auto && !self.frozen);
         let mode = if !self.placed {
-            t("CARGANDO", "LOADING").to_string()
+            t("Cargando", "Loading").to_string()
         } else if self.frozen {
-            t("NOCHEBUENA", "CHRISTMAS EVE").to_string()
+            t("Nochebuena", "Christmas eve").to_string()
         } else if let Some((name, to)) = going {
-            format!("{} {name} {:.0} KM", t("A", "TO"), (to.x - p.pos.x).hypot(to.z - p.pos.z) / 1000.0)
+            format!("{} {name} {:.0} km", t("A", "To"), (to.x - p.pos.x).hypot(to.z - p.pos.z) / 1000.0)
+        } else if self.auto && self.outer && self.pilot.routine != Routine::Moon {
+            t("Rumbo a la Tierra", "Bound for Earth").to_string()
         } else if self.auto {
             self.pilot.label().to_string()
         } else if self.flight.landing {
-            t("ATERRIZANDO", "LANDING").to_string()
+            t("Aterrizando", "Landing").to_string()
         } else if self.flight.grounded {
-            t("EN TIERRA", "ON THE GROUND").to_string()
+            t("En tierra", "On the ground").to_string()
         } else {
-            t("VUELO MANUAL", "MANUAL FLIGHT").to_string()
+            t("Vuelo manual", "Manual flight").to_string()
         };
         Dash {
             yaw: p.yaw,
@@ -766,6 +863,7 @@ impl Game {
             bearing: going.map(|(_, to)| (to.x - p.pos.x).atan2(p.pos.z - to.z) as f32),
             place: self.notice.as_ref().map_or_else(|| self.place_name.clone(), |n| n.0.clone()),
             mode,
+            lever: self.lever_hold.unwrap_or_else(|| panel::speed_fraction(3.6 * if self.flight.grounded || self.flight.landing { p.speed } else { self.flight.cruise })),
             auto: self.auto,
             music: self.music,
             santa: match self.view {
@@ -788,44 +886,44 @@ impl Game {
     pub fn hud(&self, w: u32, h: u32, renderer: &Renderer) -> Vec<HudVertex> {
         let mut hud = Hud::new(w, h);
         let s = (h as f32 / 400.0).round().max(1.0);
-        let line = 10.0 * s;
+        let line = 13.0 * s;
         let pad = 6.0 * s;
         let pose = &self.flight.pose;
         if self.show_hud && self.title.is_none() {
             let mode = if !self.placed {
-                t("CARGANDO EL MUNDO", "LOADING THE WORLD").to_string()
+                t("Cargando el mundo", "Loading the world").to_string()
             } else if self.frozen {
-                t("TOMA FIJA", "STILL SHOT").to_string()
+                t("Toma fija", "Still shot").to_string()
             } else if self.auto {
-                format!("{}: {}", t("PILOTO AUTOMATICO", "AUTOPILOT"), self.pilot.label())
+                format!("{}: {}", t("Piloto automático", "Autopilot"), self.pilot.label())
             } else if self.flight.grounded {
-                t("MANUAL: EN TIERRA", "MANUAL: ON THE GROUND").to_string()
+                t("Manual: en tierra", "Manual: on the ground").to_string()
             } else {
-                t("VUELO MANUAL", "MANUAL FLIGHT").to_string()
+                t("Vuelo manual", "Manual flight").to_string()
             };
             let mut lines = vec![(hud::GOLD, self.place_name.clone()), (hud::WHITE, mode)];
             if let (true, Some((name, p))) = (self.auto, &self.pilot.destination) {
                 let d = (p.x - pose.pos.x).hypot(p.z - pose.pos.z);
-                lines.push((hud::WHITE, format!("{}: {name}  {:.1} KM", t("DESTINO", "DESTINATION"), d / 1000.0)));
+                lines.push((hud::WHITE, format!("{}: {name}  {:.1} km", t("Destino", "Destination"), d / 1000.0)));
             }
             let agl = self.flight.agl.map_or("---".to_string(), |a| format!("{:.0}", a.max(0.0)));
             lines.push((
                 hud::WHITE,
-                format!("{} {:.0} M  {} {agl} M  {:.0} KM/H  {} {:03.0}", t("ALTITUD", "ALTITUDE"), pose.pos.y, t("SUELO", "GROUND"), pose.speed * 3.6, t("RUMBO", "HEADING"), pose.yaw.to_degrees().rem_euclid(360.0)),
+                format!("{} {:.0} m  {} {agl} m  {:.0} km/h  {} {:03.0}", t("Altitud", "Altitude"), pose.pos.y, t("suelo", "ground"), pose.speed * 3.6, t("rumbo", "heading"), pose.yaw.to_degrees().rem_euclid(360.0)),
             ));
-            lines.push((hud::WHITE, format!("{}: {}", t("REGALOS ENTREGADOS", "GIFTS DELIVERED"), self.delivered(renderer))));
+            lines.push((hud::WHITE, format!("{}: {}", t("Regalos entregados", "Gifts delivered"), self.delivered(renderer))));
             for (es, en) in [
-                ("MOUSE: BOTON IZQ DIRIGIR  DER MIRAR  RUEDA VELOCIDAD", "MOUSE: LEFT BUTTON STEER  RIGHT LOOK  WHEEL SPEED"),
-                ("EL TABLERO SE OPERA CON CLICS  BOTON CENTRAL: VISTA", "CLICK THE DASHBOARD TO OPERATE IT  MIDDLE BUTTON: VIEW"),
-                ("C MOUSE SIEMPRE  FLECHAS O WASD VOLAR  R F VELOCIDAD  SHIFT TURBO", "C MOUSE ALWAYS  ARROWS OR WASD FLY  R F SPEED  SHIFT BOOST"),
-                ("L ATERRIZAR O DESPEGAR  P PILOTO  N RUTINA  M DESTINOS  B MUSICA", "L LAND OR TAKE OFF  P PILOT  N ROUTINE  M DESTINATIONS  B MUSIC"),
-                ("V VISTA  H AYUDA  F11 PANTALLA  ESC MENU", "V VIEW  H HELP  F11 FULL SCREEN  ESC MENU"),
-                ("MAPA: (C) COLABORADORES DE OPENSTREETMAP", "MAP: (C) OPENSTREETMAP CONTRIBUTORS"),
+                ("Mouse: botón izquierdo dirigir · derecho mirar · rueda velocidad", "Mouse: left button steer · right look · wheel speed"),
+                ("El tablero y la palanca se manejan con el mouse · botón central: vista", "Use the dashboard and the lever with the mouse · middle button: view"),
+                ("C mouse siempre · flechas o WASD volar · R y F velocidad · Shift turbo", "C mouse always · arrows or WASD fly · R and F speed · Shift boost"),
+                ("L aterrizar o despegar · P piloto · N rutina · M destinos · B música", "L land or take off · P pilot · N routine · M destinations · B music"),
+                ("V vista · H ayuda · F11 pantalla completa · Esc menú", "V view · H help · F11 full screen · Esc menu"),
+                ("Mapa: © colaboradores de OpenStreetMap", "Map: © OpenStreetMap contributors"),
             ] {
                 lines.push((hud::DIM, t(es, en).to_string()));
             }
             let width = lines.iter().map(|(_, t)| Hud::width(t, s)).fold(0.0, f32::max);
-            let height = lines.len() as f32 * line + pad * 2.0 - 3.0 * s;
+            let height = lines.len() as f32 * line + pad * 2.0 - 4.0 * s;
             let (x, y) = (pad * 2.0, pad * 2.0);
             hud.rect(x - pad, y - pad, width + pad * 2.0, height, hud::PANEL);
             for (i, (color, text)) in lines.iter().enumerate() {
@@ -845,10 +943,10 @@ impl Game {
         if let (Some(m), Some((s, line, f)), None) = (&self.title, self.title_grid(w as f32, h as f32), &self.menu) {
             if m.intro {
                 // Rótulo de bombillas sobre el menú.
-                let name = t("TRINEO NOCTURNO", "NIGHT SLEIGH");
-                let k = s * 2.6;
-                let (x, y) = (f[0], f[1] - 12.0 * k);
-                hud.text(x + k * 0.5, y + k * 0.5, k, [0.10, 0.02, 0.01, 0.9], name);
+                let name = t("Trineo Nocturno", "Night Sleigh");
+                let k = s * 3.2;
+                let (x, y) = (f[0], f[1] - 13.5 * k);
+                hud.text(x + k * 0.6, y + k * 0.6, k, [0.10, 0.02, 0.01, 0.9], name);
                 hud.text(x, y, k, hud::GOLD, name);
             }
             plaque(&mut hud, s, f);
@@ -857,7 +955,7 @@ impl Game {
                 let on = i == m.sel;
                 if on {
                     hud.rect(f[0] + 4.0 * s, y, f[2] - 8.0 * s, line - s, [1.0, 0.72, 0.22, 0.22]);
-                    hud.text(f[0] + 8.0 * s, y + 4.0 * s, s, hud::GOLD, ">");
+                    hud.text(f[0] + 8.0 * s, y + 4.0 * s, s, hud::GOLD, "›");
                 }
                 hud.text(f[0] + 18.0 * s, y + 4.0 * s, s, if on { hud::GOLD } else { hud::WHITE }, &self.choice_text(*c));
             }
@@ -867,22 +965,23 @@ impl Game {
             let (col_w, [x0, y0, pw, ph]) = (grid.col_w, grid.frame);
             plaque(&mut hud, s, [x0, y0, pw, ph]);
             let (tx, ty) = (x0 + pad * 2.0, y0 + pad * 2.0);
-            hud.text(tx, ty, s, hud::GOLD, t("CERCA: VOLAR", "NEARBY: FLY"));
-            hud.text(tx + col_w, ty, s, hud::GOLD, t("MUNDO: SALTAR", "WORLD: JUMP"));
+            hud.text(tx, ty, s, hud::GOLD, t("Cerca: volar", "Nearby: fly"));
+            hud.text(tx + col_w, ty, s, hud::GOLD, t("Mundo: saltar", "World: jump"));
             for (i, e) in m.entries.iter().enumerate() {
                 let (x, y) = grid.cell(i, m.near);
                 let on = i == m.sel;
                 if on {
-                    hud.rect(x - 2.0 * s, y - 1.5 * s, col_w - 4.0 * s, line, [1.0, 0.72, 0.22, 0.22]);
-                    hud.text(x, y, s, hud::GOLD, ">");
+                    hud.rect(x - 2.0 * s, y - 3.0 * s, col_w - 4.0 * s, line, [1.0, 0.72, 0.22, 0.22]);
+                    hud.text(x + 1.0 * s, y, s, hud::GOLD, "›");
                 }
-                hud.text(x + 12.0 * s, y, s, if on { hud::GOLD } else { hud::WHITE }, &e.label);
+                let room = col_w - Hud::width(&e.detail, s) - 28.0 * s;
+                hud.text(x + 12.0 * s, y, Hud::fit(&e.label, s, room), if on { hud::GOLD } else { hud::WHITE }, &e.label);
                 hud.text(x + col_w - Hud::width(&e.detail, s) - 10.0 * s, y, s, hud::DIM, &e.detail);
             }
             if m.near == 0 && self.proj.world == geo::World::Earth {
-                hud.text(tx, ty + 2.0 * line, s, hud::DIM, t("(BUSCANDO PUEBLOS)", "(LOOKING FOR TOWNS)"));
+                hud.text(tx, ty + 2.0 * line, s, hud::DIM, t("Buscando pueblos…", "Looking for towns…"));
             }
-            hud.text(tx, y0 + ph - pad * 2.0 - 7.0 * s, s, hud::DIM, t("FLECHAS O MOUSE ELEGIR   ENTER O CLIC IR   M O ESC CERRAR", "ARROWS OR MOUSE CHOOSE   ENTER OR CLICK GO   M OR ESC CLOSE"));
+            hud.text(tx, y0 + ph - pad * 2.0 - 7.0 * s, s, hud::DIM, t("Flechas o mouse elegir · Enter o clic ir · M o Esc cerrar", "Arrows or mouse choose · Enter or click go · M or Esc close"));
         }
         hud.verts
     }

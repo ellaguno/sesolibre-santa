@@ -18,6 +18,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32,
     let airless = max(G.world.z, step(1.5, G.world.y));
     var ext = mix(transmittance(r, dir.y) * smoothstep(-0.02, 0.03, dir.y), vec3<f32>(1.0), airless);
     // Desde el espacio, la Tierra tapa las suyas.
+    if (G.world.y > 1.5 && dir.y < 0.0 && length(dir.xz) * -G.planet.y < 1.0) { ext = vec3<f32>(0.0); }
     if (G.world.y < 1.5 && G.world.z > 0.0 && dot(dir, G.planet.xyz) > 0.0 && length(cross(dir, G.planet.xyz)) < 1.005) { ext *= 1.0 - G.world.z; }
     // Centelleo: más fuerte cerca del horizonte.
     let tw = sin(G.cam_pos.w * (7.0 + 9.0 * hash21(vec2<f32>(f32(ii), 1.0))) + f32(ii) * 3.1);

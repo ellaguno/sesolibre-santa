@@ -5,14 +5,16 @@
 Un vuelo de Nochebuena en el trineo de Santa, en primera persona, sobre ciudades
 y montañas reales. Todo está programado: el motor gráfico, los renos, la música y
 las ciudades se generan en el momento, sin motores de juego. La única excepción es la
-figura de Santa de las vistas exteriores y los elfos, imágenes hechas con IA generativa.
+figura de Santa de las vistas exteriores, los elfos y el alien, imágenes hechas con IA generativa.
 
 - Arranca en la aldea de Santa en el Polo Norte, con elfos, taller y auroras, y un menú
   para elegir qué hacer y a dónde ir.
 - Cielo con las estrellas y la luna en su posición real para la fecha y el lugar.
 - Relieve, calles y edificios del mundo entero, a partir de mapas abiertos.
 - Se puede subir al espacio, ver la Tierra completa, llegar a la Luna y posarse entre
-  sus cráteres.
+  sus cráteres, todo sin cortes; al volver, la Tierra crece desde un punto azul.
+- En la Luna hay cúpulas verdes muy dispersas que también esperan regalos, y de vez en
+  cuando pasa un ovni: allá, en el camino y sobre algún pueblo.
 - Casas y edificios de ocho estilos, con cortinas, persianas, balcones, escaparates y
   habitaciones que se ven por dentro.
 - Tráfico, semáforos, luces navideñas y regalos que entran solos
@@ -20,7 +22,7 @@ figura de Santa de las vistas exteriores y los elfos, imágenes hechas con IA ge
 - Piloto automático que reparte, vuela rasante, sube sobre las nubes, aterriza y viaja
   al siguiente pueblo; o vuelo manual.
 - Tablero de nogal y latón en el trineo: brújula grande, velocímetro, altímetros,
-  contador de regalos y letreros de foquitos.
+  contador de regalos, letreros de foquitos y una palanca de velocidad.
 - Nieve solo donde la hay en esa época: depende del clima medio del mes y la altitud.
 - Seis villancicos tocados por un sintetizador propio.
 
@@ -70,11 +72,14 @@ hay botones de ayuda, vista, pantalla completa y aterrizar.
 | `F11` | pantalla completa (también al maximizar la ventana) |
 | `Esc` | menú: continuar, destinos, viaje a la Luna, idioma, música, salir |
 
+La palanca a la derecha del tablero se arrastra con el mouse: arriba corre más, abajo
+frena, y hasta el fondo («Alto») el trineo se posa. En tierra, subirla lo hace despegar.
+
 Se puede tocar el suelo o un tejado a cualquier velocidad: el trineo se posa ahí. Si choca
 contra un edificio se detiene y baja a la calle. Para despegar basta `L` o `S`.
 
 Para ir a la Luna, elija *Viaje a la Luna* en el menú o apúntele y acelere con `R`. Para
-volver, suba desde ella o elija un destino.
+volver, elija *Viaje a la Tierra*, suba desde ella o elija un destino.
 
 Los textos salen en español o en inglés según el idioma del sistema; se cambia en el menú
 o con `--lang es` / `--lang en`.
@@ -124,5 +129,7 @@ El código se publica con licencia [Apache 2.0](LICENSE).
 - **Luna**: CGI Moon Kit, NASA Scientific Visualization Studio.
 - **Muestras de instrumentos**: VSCO 2 Community Edition, Versilian Studios
   ([detalle](assets/audio/CREDITOS.md)).
-- **Figuras de Santa y de los elfos**: imágenes aportadas por el autor, generadas con Gemini.
+- **Tipografía**: [Fontdiner Swanky](https://fonts.google.com/specimen/Fontdiner+Swanky), Font
+  Diner, Apache 2.0 ([licencia](assets/FontdinerSwanky-LICENCIA.txt)).
+- **Figuras de Santa, los elfos y el alien**: imágenes aportadas por el autor, generadas con Gemini.
 - **Villancicos**: de dominio público, con arreglos propios.

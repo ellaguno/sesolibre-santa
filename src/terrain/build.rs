@@ -206,7 +206,7 @@ fn craters(x: f64, z: f64, cell: f64, depth: f32, seed: u32) -> f32 {
     h
 }
 
-fn moon_height(x: f64, z: f64) -> f32 {
+pub fn moon_height(x: f64, z: f64) -> f32 {
     // Un borde un poco ondulado: ningún cráter es un círculo perfecto.
     let (wx, wz) = (x + (fbm(x / 900.0, z / 900.0, 3, 301) as f64 - 0.5) * 260.0, z + (fbm(x / 900.0, z / 900.0, 3, 307) as f64 - 0.5) * 260.0);
     let mut h = 2500.0 + (fbm(x / 30_000.0, z / 30_000.0, 5, 311) - 0.5) * 2600.0 + (fbm(x / 1300.0, z / 1300.0, 4, 317) - 0.5) * 70.0;

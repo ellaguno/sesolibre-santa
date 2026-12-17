@@ -467,7 +467,8 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         // La aldea del Polo: caramelo, vidrio encendido, hielo y juguetes.
         let which = in.seed.x;
         let fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, -v), 0.0), 5.0);
-        extra = WARM * 0.55 * (0.55 + 0.45 * n.y);
+        // En la Luna no hay faroles: solo el verde de las cúpulas.
+        extra = select(WARM * 0.55, vec3<f32>(0.05, 0.50, 0.18), G.world.y > 1.5) * (0.55 + 0.45 * n.y);
         if (which == 0u) {
             // Rayas en diagonal, o en espiral alrededor de los postes.
             let k = select(in.uv.x * 1.1 + in.uv.y * 1.1, in.uv.x * 1.2 + in.uv.y * 1.6, in.seed.y == 1u);

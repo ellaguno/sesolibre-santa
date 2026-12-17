@@ -4,6 +4,8 @@
 //! Todo queda relativo al centro de la tesela. Las teselas "completas"
 //! (nivel 14) llevan geometría; las lejanas (nivel 13) solo puntos de luz.
 
+#[path = "moon.rs"]
+mod moon;
 #[path = "pole.rs"]
 mod pole;
 
@@ -32,6 +34,8 @@ pub const BULB: u8 = 2;
 pub const SIGNAL: u8 = 3;
 /// Luz simple sin parpadeo (faros, chispas).
 pub const PLAIN: u8 = 4;
+/// Destello que se repite cada pocos segundos; la fase lo retrasa.
+pub const FLASH: u8 = 5;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -172,7 +176,7 @@ pub(super) fn mix(mut h: u32) -> u32 {
 }
 
 /// Generador pequeño y determinista: el mismo edificio sale siempre igual.
-pub(super) struct Rng(pub u32);
+pub(crate) struct Rng(pub u32);
 
 impl Rng {
     pub fn next(&mut self) -> f32 {
@@ -1047,6 +1051,9 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
         }
     }
 
+    if proj.world == World::Moon {
+        buildings += moon::outposts(&mut c, half, &mut blocked);
+    }
     if proj.world == World::Pole && (VILLAGE.0 - origin.x).abs() < half as f64 && (VILLAGE.1 - origin.z).abs() < half as f64 {
         pole::village(&mut c);
         // Que el piloto pase por encima de la aldea y no se pose en ella.

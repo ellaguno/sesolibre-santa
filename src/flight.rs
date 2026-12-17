@@ -176,7 +176,8 @@ impl Flight {
         s.pitch = (s.pitch + s.pitch_rate * dt).clamp(-1.35, 1.35);
         // Se inclina hacia el giro, más cuanto más corre.
         let lean = 0.35 + 0.6 * (s.speed / 45.0).min(1.0);
-        s.roll += (s.yaw_rate * lean - s.roll) * ease(3.5);
+        // Muy ladeado (al cruzar entre la Tierra y la Luna) se endereza sin prisa.
+        s.roll += (s.yaw_rate * lean - s.roll) * ease(if s.roll.abs() > 1.0 { 0.7 } else { 3.5 });
         s.air += (1.0 - s.air) * ease(2.5);
 
         let (sy, cy) = s.yaw.sin_cos();

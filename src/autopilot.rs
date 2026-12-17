@@ -25,6 +25,10 @@ pub struct World<'a> {
     pub moon: Option<DVec3>,
     /// Vector hacia el centro de la Tierra, cuando se está en el espacio.
     pub home: Option<DVec3>,
+    /// Rumbo con el que, al subir de la Luna, la Tierra queda de frente y derecha.
+    pub leave: f32,
+    /// Distancia a la superficie lunar, en radios de la Luna que se ve.
+    pub moon_near: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -61,7 +65,7 @@ pub struct Autopilot {
     pub destination: Option<(String, DVec3)>,
     /// Giro de cabeza que pide (yaw, pitch).
     pub look: (f32, f32),
-    /// En la Luna: sin nubes, pueblos ni chimeneas.
+    /// En la Luna: sin nubes ni pueblos.
     pub airless: bool,
 }
 
@@ -92,14 +96,15 @@ impl Autopilot {
 
     pub fn label(&self) -> &'static str {
         match (self.routine, self.landing) {
-            (Routine::Deliver, _) => t("REPARTO", "DELIVERIES"),
-            (Routine::Skim, _) => t("VUELO RASANTE", "LOW FLIGHT"),
-            (Routine::AboveClouds, _) => t("SOBRE LAS NUBES", "ABOVE THE CLOUDS"),
-            (Routine::Travel, _) => t("VIAJE", "TRIP"),
-            (Routine::Moon, _) => t("RUMBO A LA LUNA", "TO THE MOON"),
-            (Routine::Land, Landing::Rest) => t("DESCANSO EN TIERRA", "RESTING"),
-            (Routine::Land, Landing::Takeoff) => t("DESPEGUE", "TAKE-OFF"),
-            (Routine::Land, _) => t("ATERRIZAJE", "LANDING"),
+            (Routine::Deliver, _) => t("Reparto", "Deliveries"),
+            (Routine::Skim, _) => t("Vuelo rasante", "Low flight"),
+            (Routine::AboveClouds, _) => t("Sobre las nubes", "Above the clouds"),
+            (Routine::Travel, _) => t("Viaje", "Trip"),
+            (Routine::Moon, _) if self.airless => t("Rumbo a la Tierra", "Bound for Earth"),
+            (Routine::Moon, _) => t("Rumbo a la Luna", "To the Moon"),
+            (Routine::Land, Landing::Rest) => t("Descanso en tierra", "Resting"),
+            (Routine::Land, Landing::Takeoff) => t("Despegue", "Take-off"),
+            (Routine::Land, _) => t("Aterrizaje", "Landing"),
         }
     }
 
@@ -122,7 +127,11 @@ impl Autopilot {
     fn next(&mut self) {
         self.destination = None;
         if self.airless {
-            self.go(if self.routine == Routine::Skim { Routine::Land } else { Routine::Skim });
+            self.go(match self.routine {
+                Routine::Skim => Routine::Deliver,
+                Routine::Deliver => Routine::Land,
+                _ => Routine::Skim,
+            });
             return;
         }
         self.go(match self.routine {
@@ -263,6 +272,10 @@ impl Autopilot {
                 fly(heading, 0.0, 330.0, 130.0)
             }
             Routine::Moon => {
+                if self.airless {
+                    // De regreso: arriba y a todo lo que dé.
+                    return Controls { climb: if f.grounded { 1.0 } else { ((1.25 - s.pitch) * 3.0).clamp(-1.0, 1.0) }, turn: (wrap(w.leave - s.yaw) * 1.6).clamp(-1.0, 1.0), throttle: 1.0, boost: f.agl.is_none_or(|a| a > 1500.0), ..Default::default() };
+                }
                 let Some(to) = w.moon else {
                     self.next();
                     return Controls::default();
@@ -270,7 +283,15 @@ impl Autopilot {
                 if f.grounded {
                     return Controls { climb: 1.0, ..Default::default() };
                 }
-                aim(to)
+                // Al final levanta la nariz hacia el borde: se llega planeando y
+                // no en picada.
+                let mut c = aim(to);
+                let k = ((1.3 - w.moon_near) / 1.2).clamp(0.0, 1.0);
+                if k > 0.0 {
+                    let want = ((to.normalize().y as f32).asin() + 0.62 * k * k * (3.0 - 2.0 * k)).min(1.3);
+                    c.climb = ((want - s.pitch) * 3.0).clamp(-1.0, 1.0);
+                }
+                c
             }
             Routine::Land => self.land(f, w, dt, &fly, &ground_at, nearest.map(|p| p.pos)),
         }

@@ -160,7 +160,7 @@ impl App {
     fn update_pointer(&mut self) {
         let Some(st) = &self.state else { return };
         let (w, h) = (st.config.width as f32, st.config.height as f32);
-        let hand = self.drag.is_none() && self.game.button_at(self.cursor.0, self.cursor.1, w, h).is_some();
+        let hand = self.game.lever_hold.is_some() || self.drag.is_none() && self.game.button_at(self.cursor.0, self.cursor.1, w, h).is_some();
         let idle = st.window.fullscreen().is_some() && self.game.menu.is_none() && !self.game.in_title() && self.moved.elapsed().as_secs_f32() > 3.0;
         let want = (if hand { CursorIcon::Pointer } else { CursorIcon::Default }, !idle);
         if want != self.pointer {
@@ -364,7 +364,7 @@ impl ApplicationHandler for App {
                             (KeyCode::KeyB, _) if !event.repeat => g.music = self.sound.is_some() && !g.music,
                             (KeyCode::KeyC, false) if !event.repeat => {
                                 self.mouse_fly = !self.mouse_fly;
-                                g.tell(if self.mouse_fly { t("MOUSE AL MANDO", "MOUSE STEERS") } else { t("MOUSE LIBRE", "MOUSE FREE") });
+                                g.tell(if self.mouse_fly { t("Mouse al mando", "Mouse steers") } else { t("Mouse libre", "Mouse free") });
                                 g.auto = !self.mouse_fly && g.auto;
                             }
                             (KeyCode::KeyP, false) if !event.repeat => {
@@ -385,6 +385,7 @@ impl ApplicationHandler for App {
                 self.wheel = 0.0;
                 self.game.looking = false;
                 self.drag = None;
+                self.game.lever_hold = None;
                 self.mouse_fly = false;
             }
             WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => {
@@ -410,16 +411,19 @@ impl ApplicationHandler for App {
                     }
                     (ElementState::Pressed, Some((w, h))) => match self.game.button_at(self.cursor.0, self.cursor.1, w, h) {
                         Some(Button::Screen) => self.toggle_fullscreen(),
-                        Some(Button::Music) if self.sound.is_none() => self.game.tell(t("SIN SONIDO", "NO SOUND")),
+                        Some(Button::Music) if self.sound.is_none() => self.game.tell(t("Sin sonido", "No sound")),
                         Some(b) => {
-                            if matches!(b, Button::Pilot | Button::Routine | Button::Land) {
+                            if matches!(b, Button::Pilot | Button::Routine | Button::Land | Button::Lever(_)) {
                                 self.mouse_fly = false;
                             }
                             self.game.press(b);
                         }
                         None => self.drag = Some(self.cursor),
                     },
-                    _ => self.drag = None,
+                    _ => {
+                        self.drag = None;
+                        self.game.lever_hold = None;
+                    }
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Middle, .. } if !self.game.in_title() => self.game.view = self.game.view.next(),
@@ -446,7 +450,9 @@ impl ApplicationHandler for App {
                 self.moved = Instant::now();
                 if let Some(st) = &self.state {
                     let (w, h) = (st.config.width as f32, st.config.height as f32);
-                    if self.game.menu.is_some() {
+                    if self.game.lever_hold.is_some() {
+                        self.game.drag_lever(self.cursor.0, self.cursor.1, w, h);
+                    } else if self.game.menu.is_some() {
                         self.game.menu_point(self.cursor.0, self.cursor.1, w, h);
                     } else {
                         self.game.title_point(self.cursor.0, self.cursor.1, w, h);

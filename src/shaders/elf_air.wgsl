@@ -46,7 +46,7 @@ fn vs(@builtin(vertex_index) vi: u32, @location(0) pos: vec3<f32>, @location(1) 
         let r = 0.04 + 0.15 * sqrt(age);
         o.rel = at + (rx * q.x + cross(rx, d) * q.y) * r;
         o.uv = q;
-        o.alpha = smoothstep(0.0, 0.08, age) * pow(1.0 - age, 2.0) * 0.30 * (1.0 - smoothstep(25.0, 45.0, length(at)));
+        o.alpha = step(G.world.y, 1.5) * smoothstep(0.0, 0.08, age) * pow(1.0 - age, 2.0) * 0.30 * (1.0 - smoothstep(25.0, 45.0, length(at)));
         o.seed = e.phase + floor(t) * 0.37;
     }
     o.pos = G.view_proj * vec4<f32>(curve(o.rel), 1.0);

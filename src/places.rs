@@ -16,11 +16,11 @@ pub const WORLD: &[(&str, f64, f64)] = &[
     ("Salzburgo", 47.80, 13.045),
     ("Zermatt", 46.02, 7.75),
     ("Chamonix", 45.923, 6.87),
-    ("Zurich", 47.372, 8.541),
-    ("Munich", 48.137, 11.575),
+    ("Zúrich", 47.372, 8.541),
+    ("Múnich", 48.137, 11.575),
     ("Viena", 48.208, 16.372),
     ("Praga", 50.087, 14.42),
-    ("Paris", 48.857, 2.352),
+    ("París", 48.857, 2.352),
     ("Londres", 51.507, -0.127),
     ("Roma", 41.896, 12.482),
     ("Madrid", 40.417, -3.703),
@@ -31,7 +31,7 @@ pub const WORLD: &[(&str, f64, f64)] = &[
     ("Reikiavik", 64.147, -21.94),
     ("Quebec", 46.813, -71.208),
     ("Nueva York", 40.758, -73.985),
-    ("Ciudad de Mexico", 19.433, -99.133),
+    ("Ciudad de México", 19.433, -99.133),
     ("Guadalajara", 20.677, -103.347),
     ("Monterrey", 25.672, -100.309),
     ("Tokio", 35.68, 139.767),
@@ -48,8 +48,11 @@ pub fn local(name: &str) -> &str {
         "Estocolmo" => "Stockholm",
         "Reikiavik" => "Reykjavik",
         "Nueva York" => "New York",
-        "Ciudad de Mexico" => "Mexico City",
+        "Ciudad de México" => "Mexico City",
         "Tokio" => "Tokyo",
+        "Zúrich" => "Zurich",
+        "Múnich" => "Munich",
+        "París" => "Paris",
         n => n,
     };
     crate::lang::t(name, en)
@@ -84,7 +87,7 @@ pub struct Places {
     done: mpsc::Receiver<Vec<Place>>,
 }
 
-/// Texto en mayúsculas sin acentos, que es lo que sabe dibujar el letrero.
+/// Texto en mayúsculas sin acentos, para comparar nombres.
 pub fn plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -122,11 +125,14 @@ impl Places {
                             _ => continue,
                         };
                         let (Some(p), name) = (f.parts.first().and_then(|p| p.first()), layer.text(f, "name")) else { continue };
+                        // Donde se escribe con otro alfabeto, el nombre en letras latinas.
+                        let latin = layer.text(f, "name:latin");
+                        let name = if latin.is_empty() { name } else { latin };
                         // Solo las del interior: las del margen llegan con la tesela vecina.
                         if name.is_empty() || p[0] < 0.0 || p[0] >= 1.0 || p[1] < 0.0 || p[1] >= 1.0 {
                             continue;
                         }
-                        found.push(Place { name: plain(name), rank, pos: DVec3::new(x0 + p[0] as f64 * size, 0.0, z0 + p[1] as f64 * size) });
+                        found.push(Place { name: name.to_string(), rank, pos: DVec3::new(x0 + p[0] as f64 * size, 0.0, z0 + p[1] as f64 * size) });
                     }
                 }
                 if done_tx.send(found).is_err() {

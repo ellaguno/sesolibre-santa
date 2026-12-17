@@ -79,7 +79,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
     let v = normalize(-in.rel);
     let world_y = in.rel.y + G.cam_pos.y;
-    let moon = moon_light(world_y);
+    let moon = ship_light(world_y);
     let l = G.moon_dir.xyz;
 
     // Luz envolvente para el pelo, directa para lo duro.

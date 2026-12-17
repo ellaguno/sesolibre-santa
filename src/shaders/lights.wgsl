@@ -43,6 +43,11 @@ fn vs(@builtin(vertex_index) vi: u32, @location(0) pos: vec3<f32>, @location(1) 
         power *= select(0.015, 1.0, misc.w == 2u - state);
     } else if (kind == 4u) {
         base = 20.0;
+    } else if (kind == 5u) {
+        // Destello: sube de golpe y se apaga despacio.
+        let t = fract(G.cam_pos.w / 6.0 - phase);
+        base = 34.0;
+        power *= smoothstep(0.0, 0.012, t) * exp(-t * 9.0);
     } else {
         power *= 0.96 + 0.04 * sin(G.cam_pos.w * 50.0 + phase * 20.0);
     }

@@ -7,9 +7,11 @@ use glam::Vec3;
 use crate::renderer::{bind, decode_figure, fullscreen, l_samp, l_tex, layout, pipeline, sampler, shader, tex_view, texture, upload_mips, PipeSpec, TexSpec, HDR_FORMAT};
 
 /// Una tira de cinco vistas por personaje (ver `herramientas/elfo.py`).
-const CAST: [&[u8]; 3] = [include_bytes!("../../assets/elfo_1.png"), include_bytes!("../../assets/elfo_2.png"), include_bytes!("../../assets/elfo_3.png")];
+const CAST: [&[u8]; 4] = [include_bytes!("../../assets/elfo_1.png"), include_bytes!("../../assets/elfo_2.png"), include_bytes!("../../assets/elfo_3.png"), include_bytes!("../../assets/alien.png")];
 /// Estatura de cada uno; el tercero ya es más bajo en su celda.
-const STATURE: [f32; CAST.len()] = [1.0, 0.96, 1.0];
+const STATURE: [f32; CAST.len()] = [1.0, 0.96, 1.0, 1.0];
+/// El último del reparto no es un elfo.
+const ALIEN: usize = CAST.len() - 1;
 const STRIP: (usize, usize) = (288 * 5, 720);
 const MIPS: u32 = 5;
 
@@ -40,9 +42,17 @@ impl Elf {
     pub fn new(pos: Vec3, angle: f32, orbit: f32, r: [f32; 3]) -> Self {
         let pick = (r[0] * 6.999 * 64.0) as usize;
         let c = CLOTH[pick / 64];
-        let who = pick % 64 % CAST.len();
+        let who = pick % 64 % ALIEN;
         let q = |v: f32| (v.sqrt() * 255.0 + 0.5) as u8;
         Self { pos: pos.to_array(), look: [angle, (1.24 + 0.28 * r[1]) * STATURE[who], orbit, r[2]], cloth: [q(c.x), q(c.y), q(c.z), (who * 2 + pick % 2) as u8] }
+    }
+}
+
+impl Elf {
+    /// Un visitante de otro mundo, de poco más de un metro.
+    pub fn alien(pos: Vec3, angle: f32, r: [f32; 3]) -> Self {
+        let tall = (0.98 + 0.16 * r[1]) * 690.0 / 585.0;
+        Self { pos: pos.to_array(), look: [angle, tall, 0.0, r[2]], cloth: [0, 0, 0, (ALIEN * 2) as u8 + (r[0] < 0.5) as u8] }
     }
 }
 

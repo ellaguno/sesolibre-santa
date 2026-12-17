@@ -9,7 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2};
 use wgpu::util::DeviceExt;
 
-use crate::{astro::Sky, camera::Camera, geo::{Projection, World, EARTH_RADIUS, MOON_RADIUS_M}, noise, space::Heavens, team::{SleighPose, Team}, terrain::Terrain, town::Town};
+use crate::{astro::Sky, camera::Camera, font, geo::{Projection, World, EARTH_RADIUS, MOON_RADIUS_M}, noise, space::Heavens, team::{SleighPose, Team}, terrain::Terrain, town::Town, ufo::Ufos};
 
 pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -100,15 +100,17 @@ pub struct Renderer {
     scene_layout: wgpu::BindGroupLayout,
     hud_pipeline: wgpu::RenderPipeline,
     hud_buf: wgpu::Buffer,
+    hud_bind: wgpu::BindGroup,
     hud_count: u32,
     /// Altitud de la nieve (m) y calidez del lugar (0..1).
     pub climate: (f32, f32),
     pub terrain: Terrain,
     pub team: Team,
     pub town: Town,
+    pub ufos: Ufos,
 }
 
-const HUD_MAX: usize = 120_000;
+const HUD_MAX: usize = 24_000;
 
 // ------------------------------------------------------------------ ayudas
 
@@ -271,6 +273,7 @@ pub(crate) struct PipeSpec<'a> {
     pub label: &'a str,
     pub layouts: &'a [&'a wgpu::BindGroupLayout],
     pub module: &'a wgpu::ShaderModule,
+    pub vs: &'a str,
     pub fs: &'a str,
     pub format: wgpu::TextureFormat,
     pub blend: Option<wgpu::BlendState>,
@@ -293,7 +296,7 @@ pub(crate) fn pipeline(device: &wgpu::Device, s: PipeSpec) -> wgpu::RenderPipeli
         layout: Some(&pl),
         vertex: wgpu::VertexState {
             module: s.module,
-            entry_point: Some("vs"),
+            entry_point: Some(s.vs),
             compilation_options: Default::default(),
             buffers: s.buffers,
         },
@@ -327,6 +330,7 @@ pub(crate) fn fullscreen<'a>(
         label,
         layouts,
         module,
+        vs: "vs",
         fs: "fs",
         format,
         blend: None,
@@ -416,6 +420,24 @@ fn moon_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> anyhow::Result<wg
         (w, h) = (nw, nh);
     }
     Ok(tex.create_view(&Default::default()))
+}
+
+/// Atlas de letras con sus reducciones.
+fn letters(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    const MIPS: u32 = 4;
+    let (mut w, mut h) = (font::W, font::H);
+    let tex = texture(device, TexSpec { label: "letras", size: (w as u32, h as u32, 1), format: wgpu::TextureFormat::R8Unorm, mips: MIPS, usage: SAMPLED });
+    let mut level = font::get().cover.clone();
+    for mip in 0..MIPS {
+        upload(queue, &tex, mip, (w as u32, h as u32, 1), 1, &level);
+        let at = |x: usize, y: usize| level[y * w + x] as u32;
+        level = (0..(w / 2) * (h / 2))
+            .map(|i| (i % (w / 2) * 2, i / (w / 2) * 2))
+            .map(|(x, y)| ((at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1) + 2) / 4) as u8)
+            .collect();
+        (w, h) = (w / 2, h / 2);
+    }
+    tex.create_view(&Default::default())
 }
 
 impl Renderer {
@@ -540,20 +562,22 @@ impl Renderer {
         let hud_pipeline = pipeline(device, PipeSpec {
             blend: Some(wgpu::BlendState::ALPHA_BLENDING),
             buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: 24,
+                array_stride: std::mem::size_of::<crate::hud::HudVertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32x2],
             })],
-            ..fullscreen("hud", &[], &m_hud, out_format)
+            ..fullscreen("hud", &[&layouts.single], &m_hud, out_format)
         });
+        let hud_bind = bind(device, "letras", &layouts.single, &[tex_view(&letters(device, queue)), wgpu::BindingResource::Sampler(&clamp_samp)]);
         let hud_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("letrero"),
-            size: (HUD_MAX * 24) as u64,
+            size: (HUD_MAX * std::mem::size_of::<crate::hud::HudVertex>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let terrain = Terrain::new(device, &scene_layout, proj);
         let team = Team::new(device, queue, &scene_layout);
+        let ufos = Ufos::new(device, &scene_layout);
         let town = Town::new(device, queue, &scene_layout, proj);
 
         let targets = Self::make_targets(device, &layouts, &clamp_samp, &noise_base, &noise_detail, width, height);
@@ -586,10 +610,12 @@ impl Renderer {
             scene_layout,
             hud_pipeline,
             hud_buf,
+            hud_bind,
             hud_count: 0,
             climate: (400.0, 0.0),
             terrain,
             team,
+            ufos,
             town,
         })
     }
@@ -736,6 +762,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.scene_bind, &[]);
             // De cerca a lejos, y el cielo solo donde nada lo tapa.
             self.team.draw(&mut pass);
+            self.ufos.draw(&mut pass);
             if !self.outer {
                 self.town.draw(&mut pass);
                 self.terrain.draw(&mut pass);
@@ -749,6 +776,7 @@ impl Renderer {
             if !self.outer {
                 self.town.draw_effects(&mut pass);
             }
+            self.ufos.draw_soft(&mut pass);
             self.team.draw_panel(&mut pass);
         }
         {
@@ -784,6 +812,7 @@ impl Renderer {
             pass.draw(0..3, 0..1);
             if self.hud_count > 0 {
                 pass.set_pipeline(&self.hud_pipeline);
+                pass.set_bind_group(0, &self.hud_bind, &[]);
                 pass.set_vertex_buffer(0, self.hud_buf.slice(..));
                 pass.draw(0..self.hud_count, 0..1);
             }

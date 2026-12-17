@@ -104,6 +104,12 @@ fn moon_light(height_m: f32) -> vec3<f32> {
     return MOON_E * transmittance(R_GROUND + max(height_m, 0.0) * 0.001, l.y) * vis;
 }
 
+// La que recibe el trineo: en el viaje va a contraluz, y el sol de la Luna lo
+// alcanza poco a poco al bajar.
+fn ship_light(height_m: f32) -> vec3<f32> {
+    return moon_light(height_m) * (1.0 - G.world.z * step(1.5, G.world.y));
+}
+
 // Radiancia del cielo en una dirección, desde la altura de la cámara.
 fn sample_sky(dir: vec3<f32>) -> vec3<f32> {
     if (G.world.y > 1.5) { return vec3<f32>(0.010, 0.0105, 0.012); }

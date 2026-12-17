@@ -7,6 +7,7 @@ license = "Apache-2.0"
 repository = "https://github.com/ellaguno/sesolibre-santa"
 
 [dependencies]
+ab_glyph = "0.2.33"
 anyhow = "1.0.105"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 cpal = "0.18.2"

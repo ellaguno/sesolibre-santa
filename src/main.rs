@@ -9,6 +9,7 @@ mod game;
 mod hud;
 mod places;
 mod flight;
+mod font;
 mod geo;
 mod lang;
 mod capture;
@@ -18,6 +19,7 @@ mod space;
 mod team;
 mod terrain;
 mod town;
+mod ufo;
 mod vector;
 mod window;
 
@@ -167,7 +169,8 @@ aterrizaje y viaje.
   Mouse: arrastrar con el botón izquierdo dirige · rueda cambia la velocidad ·
     botón derecho mira alrededor · C deja el mouse al mando sin apretar botones
     Clic en el tablero: letrero o brújula = destinos, foquitos = piloto y música,
-    velocímetro = velocidad; botón central = vista
+    velocímetro o palanca = velocidad (la palanca se arrastra; al fondo, aterriza);
+    botón central = vista
   F11 (o maximizar) pantalla completa; Esc sale de ella
   A/D o ←/→ girar · W/S o ↑/↓ picar/subir · R/F acelerar/frenar · Shift turbo
   L aterrizar aquí mismo, o despegar
@@ -223,7 +226,8 @@ produce siempre el mismo resultado):
   --frames N --fps N --size ANCHOxALTO --cloud-steps N
   --fur N                 multiplica las capas de pelo de los renos (2 en video)
   --guion S:ACCION,...    acciones en ciertos segundos: arriba, abajo, enter, esc, destinos,
-                          aterrizar, piloto, manual, rutina, vista
+                          aterrizar, piloto, manual, rutina, vista, luna (o de
+                          regreso), ovni, palanca=0..1, soltar
   --bench                 con --capture: mide ms por cuadro sin escribir archivos";
 
 const HELP_EN: &str = "trineo [options]

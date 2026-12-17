@@ -10,9 +10,9 @@ use crate::terrain::build::VILLAGE;
 
 /// Subtipos de la superficie MAGIC (primer byte de `seed`).
 const CANDY: u8 = 0;
-const GLOW: u8 = 1;
+pub(super) const GLOW: u8 = 1;
 const ICE: u8 = 2;
-const TOY: u8 = 3;
+pub(super) const TOY: u8 = 3;
 const GIFT: u8 = 4;
 
 const RED: Vec3 = Vec3::new(0.50, 0.03, 0.025);
@@ -22,26 +22,26 @@ const CREAM: Vec3 = Vec3::new(0.78, 0.68, 0.50);
 const WOOD: Vec3 = Vec3::new(0.20, 0.11, 0.055);
 const JOLLY: [Vec3; 6] = [RED, GREEN, Vec3::new(0.06, 0.14, 0.42), GOLD, Vec3::new(0.34, 0.06, 0.30), Vec3::new(0.05, 0.30, 0.32)];
 
-struct Build<'a, 'b> {
-    c: &'a mut Ctx<'b>,
-    rng: Rng,
+pub(super) struct Build<'a, 'b> {
+    pub(super) c: &'a mut Ctx<'b>,
+    pub(super) rng: Rng,
     /// Centro de la aldea en coordenadas de la tesela, y nivel del suelo.
-    o: Vec2,
-    y: f32,
+    pub(super) o: Vec2,
+    pub(super) y: f32,
 }
 
-fn magic(color: Vec3) -> [u8; 4] {
+pub(super) fn magic(color: Vec3) -> [u8; 4] {
     rgb(color, MAGIC)
 }
 
 impl Build<'_, '_> {
-    fn p(&self, at: Vec2, y: f32) -> Vec3 {
+    pub(super) fn p(&self, at: Vec2, y: f32) -> Vec3 {
         Vec3::new(self.o.x + at.x, self.y + y, self.o.y + at.y)
     }
 
     /// Sólido de revolución de eje vertical; `profile` va de abajo arriba (radio, altura).
     /// `lean` desplaza la punta, para los gorros torcidos.
-    fn lathe(&mut self, at: Vec2, profile: &[(f32, f32)], sides: usize, lean: Vec2, color: [u8; 4], seed: [u8; 4], roof: bool) {
+    pub(super) fn lathe(&mut self, at: Vec2, profile: &[(f32, f32)], sides: usize, lean: Vec2, color: [u8; 4], seed: [u8; 4], roof: bool) {
         if !self.c.full {
             return;
         }
@@ -79,7 +79,7 @@ impl Build<'_, '_> {
         self.c.max_h = self.c.max_h.max(self.y + top + 4.0);
     }
 
-    fn ball(&mut self, at: Vec2, y: f32, r: f32, color: [u8; 4], seed: [u8; 4]) {
+    pub(super) fn ball(&mut self, at: Vec2, y: f32, r: f32, color: [u8; 4], seed: [u8; 4]) {
         let prof: Vec<(f32, f32)> = (0..=8).map(|k| (k as f32 / 8.0 * PI - PI * 0.5).sin_cos()).map(|(s, c)| (c.max(0.0) * r, y + s * r)).collect();
         self.lathe(at, &prof, 12, Vec2::ZERO, color, seed, false);
     }
@@ -97,7 +97,7 @@ impl Build<'_, '_> {
     }
 
     /// Punto de luz redondo pegado a un muro: ventanita de ojo de buey.
-    fn porthole(&mut self, at: Vec2, y: f32, out: Vec2, r: f32, color: Vec3, power: f32) {
+    pub(super) fn porthole(&mut self, at: Vec2, y: f32, out: Vec2, r: f32, color: Vec3, power: f32) {
         if !self.c.full {
             return;
         }
@@ -457,6 +457,15 @@ pub fn village(c: &mut Ctx) {
             continue;
         }
         b.cane(d * 27.0, -d);
+    }
+
+    // Las visitas de la Luna: una en casa de Santa y otra viendo salir el trineo.
+    for (x, z, to) in [(-9.5, -42.0, v(10.0, -20.0)), (52.3, -11.2, v(58.0, 0.5)), (6.5, 12.0, v(40.0, 4.0))] {
+        let at = v(x, z);
+        let (r, feet) = ([b.rng.next(), b.rng.next(), b.rng.next()], b.p(at, 0.0));
+        if b.c.full {
+            b.c.elves.push(Elf::alien(feet, (to - at).to_angle(), r));
+        }
     }
 
     // El mismísimo Polo, junto al trineo.

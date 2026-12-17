@@ -22,6 +22,7 @@ use crate::{
     team::SleighPose,
     vector,
 };
+pub(crate) use build::Rng;
 use build::{Light, Puff, RoadPath, TownData, TownVertex};
 
 const FAR_ZOOM: u8 = 13;
@@ -71,7 +72,7 @@ pub struct Town {
     mesh_pipeline: wgpu::RenderPipeline,
     light_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
-    /// Solo en el Polo.
+    /// En el Polo y en la Luna.
     elves: Option<elves::Elves>,
     draw: Vec<TileKey>,
     /// Teselas completas cercanas, se vean o no: ahí sigue la vida.
@@ -149,7 +150,7 @@ impl Town {
         });
 
         let life = life::Life::new(device, scene_layout, &tile_layout);
-        let elves = (proj.world == World::Pole).then(|| elves::Elves::new(device, queue, scene_layout, &tile_layout).map_err(|e| log::warn!("elfos: {e:#}")).ok()).flatten();
+        let elves = (proj.world != World::Earth).then(|| elves::Elves::new(device, queue, scene_layout, &tile_layout).map_err(|e| log::warn!("elfos: {e:#}")).ok()).flatten();
         Self {
             life,
             elves,
@@ -353,7 +354,7 @@ impl Town {
             for (i, c) in tile.chimneys.iter().enumerate() {
                 let world = tile.origin + c.as_dvec3();
                 let d = (world.x - pos.x).hypot(world.z - pos.z);
-                if (90.0..2500.0).contains(&d) && world.y < pos.y - 20.0 && best.is_none_or(|b| d < b.0) && self.life.pending(*key, i as u32) {
+                if (90.0..if self.proj.world == World::Moon { 6000.0 } else { 2500.0 }).contains(&d) && world.y < pos.y - 20.0 && best.is_none_or(|b| d < b.0) && self.life.pending(*key, i as u32) {
                     best = Some((d, world));
                 }
             }

@@ -1,12 +1,12 @@
 //! Tablero del trineo: madera y latón, con una brújula grande, relojes de
-//! aguja, engranes, contador de regalos y dos letreros de foquitos. El metal es
-//! malla; carátulas, agujas y letras son calcas de un atlas pintado al arrancar.
+//! aguja, engranes, contador de regalos, dos letreros y la palanca de la
+//! velocidad. El metal es malla; carátulas, agujas y letras son calcas de un atlas pintado al arrancar.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 
 use super::sdf::{self, Material, SkinVertex};
-use crate::{hud::glyph, lang::t, renderer::{self, TexSpec}};
+use crate::{font, lang::t, renderer::{self, TexSpec}};
 
 /// Figuras planas de Santa, una por vista exterior.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,6 +29,8 @@ pub struct Dash {
     pub bearing: Option<f32>,
     pub place: String,
     pub mode: String,
+    /// Posición de la palanca, de 0 (alto) a 1.
+    pub lever: f32,
     pub auto: bool,
     pub music: bool,
     /// Santa en su asiento, según de qué lado se le mire.
@@ -46,6 +48,8 @@ pub enum Button {
     Music,
     /// Punto del velocímetro, en km/h.
     Speed(f32),
+    /// Palanca de velocidad, de 0 (alto total: aterrizar) a 1.
+    Lever(f32),
     View,
     Help,
     Screen,
@@ -53,17 +57,32 @@ pub enum Button {
     Land,
 }
 
-/// Botón bajo un rayo dado en el espacio del trineo.
-pub fn pick(origin: Vec3, dir: Vec3) -> Option<Button> {
+/// Punto del tablero donde lo corta un rayo, a la altura `w` sobre la madera.
+fn hit(origin: Vec3, dir: Vec3, w: f32) -> Option<Vec2> {
     let (v, n) = axes();
     let down = dir.dot(n);
     if down >= -1e-4 {
         return None;
     }
-    let t = (CENTER + n * 0.008 - origin).dot(n) / down;
+    let origin = CENTER + (origin - BASE) / SCALE;
+    let t = (CENTER + n * w - origin).dot(n) / down;
     let d = origin + dir * t - CENTER;
-    let p = Vec2::new(d.x, d.dot(v));
+    Some(Vec2::new(d.x, d.dot(v)))
+}
+
+/// Lo que marcaría la palanca si se llevara hasta el rayo.
+pub fn lever(origin: Vec3, dir: Vec3) -> Option<f32> {
+    hit(origin, dir, KNOB.1).map(|p| ((p.y - LEVER.y) / THROW * 0.5 + 0.5).clamp(0.0, 1.0))
+}
+
+/// Botón bajo un rayo dado en el espacio del trineo.
+pub fn pick(origin: Vec3, dir: Vec3) -> Option<Button> {
+    let p = hit(origin, dir, 0.008)?;
     let inside = |c: Vec2, half: Vec2| ((p - c).abs() - half).max_element() <= 0.0;
+    let k = hit(origin, dir, KNOB.1)?;
+    if (k.x - KNOB.0).abs() < 0.040 && (k.y - LEVER.y).abs() < THROW + 0.035 || inside(LEVER, LEVER_HALF) {
+        return lever(origin, dir).map(Button::Lever);
+    }
     if let Some(k) = KEYS.iter().find(|k| inside(k.0, KEY_HALF + Vec2::splat(0.003))) {
         return Some(k.2);
     }
@@ -104,6 +123,9 @@ pub const MAX_VERTS: usize = 3072;
 // ------------------------------------------------------------- geometría
 
 const CENTER: Vec3 = Vec3::new(0.0, 1.10, -0.80);
+/// Lugar y tamaño definitivos: algo más chico y a la izquierda, para la palanca.
+const BASE: Vec3 = Vec3::new(-0.085, 1.075, -0.80);
+const SCALE: f32 = 0.82;
 const TILT: f32 = 0.50;
 const HALF: Vec2 = Vec2::new(0.62, 0.18);
 /// Luz de los propios relojes sobre el latón.
@@ -117,11 +139,18 @@ const GIFTS: Vec2 = Vec2::new(0.503, 0.018);
 const GIFT_HALF: Vec2 = Vec2::new(0.072, 0.024);
 const SIGNS: [Vec2; 2] = [Vec2::new(-0.400, -0.100), Vec2::new(0.400, -0.100)];
 const SIGN_HALF: Vec2 = Vec2::new(0.190, 0.025);
-const SIGN_CHARS: usize = 15;
 const LAMPS: [Vec2; 2] = [Vec2::new(-0.385, -0.054), Vec2::new(0.405, -0.054)];
 /// Engranes: centro, radio, dientes y sentido.
 const GEARS: [(Vec2, f32, f32, f32); 3] =
     [(Vec2::new(0.452, 0.112), 0.044, 16.0, 1.0), (Vec2::new(0.519, 0.130), 0.030, 10.0, -1.0), (Vec2::new(0.566, 0.094), 0.034, 12.0, 1.0)];
+
+/// Placa de la palanca, con su ranura.
+const LEVER: Vec2 = Vec2::new(0.742, 0.0);
+const LEVER_HALF: Vec2 = Vec2::new(0.066, 0.192);
+/// Recorrido hacia cada lado desde el centro.
+const THROW: f32 = 0.140;
+/// Posición u de la ranura y altura de la perilla sobre la placa.
+const KNOB: (f32, f32) = (LEVER.x + 0.022, 0.052);
 
 fn axes() -> (Vec3, Vec3) {
     let (s, c) = TILT.sin_cos();
@@ -132,6 +161,11 @@ fn axes() -> (Vec3, Vec3) {
 fn at(p: Vec2, w: f32) -> Vec3 {
     let (v, n) = axes();
     CENTER + Vec3::X * p.x + v * p.y + n * w
+}
+
+/// De las medidas del tablero a su sitio en el trineo.
+fn place(p: Vec3) -> Vec3 {
+    BASE + (p - CENTER) * SCALE
 }
 
 /// Pieza torneada alrededor de la normal del tablero; perfil de (radio, altura).
@@ -238,6 +272,16 @@ pub fn build() -> (Vec<SkinVertex>, Vec<u32>) {
     for c in LAMPS {
         lathe(&mut vs, &mut ix, c, &[(0.010, 0.002), (0.012, 0.008), (0.015, 0.006), (0.016, 0.0)], 24, &brass);
     }
+    // Placa de la palanca.
+    slab(&mut vs, &mut ix, LEVER, LEVER_HALF, -0.030, 0.001, &wood);
+    let ring = [(1.0f32, 1.0f32), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].map(|(x, y)| at(LEVER + LEVER_HALF * Vec2::new(x, y), 0.002));
+    for k in 0..4 {
+        pipe(&mut vs, &mut ix, &[ring[k], ring[(k + 1) % 4]], 0.008, false, &brass);
+        let d = ring[k] - CENTER;
+        rivet(&mut vs, &mut ix, Vec2::new(d.x, d.dot(axes().0)), 0.004, 0.011);
+    }
+    pipe(&mut vs, &mut ix, &[at(Vec2::new(0.60, -0.10), -0.02), at(LEVER - Vec2::new(0.0, 0.10), -0.02)], 0.012, false, &copper);
+    pipe(&mut vs, &mut ix, &[at(Vec2::new(0.60, 0.10), -0.02), at(LEVER + Vec2::new(0.0, 0.10), -0.02)], 0.012, false, &copper);
     // Tubería de cobre por arriba, con uniones, y los soportes a la caja.
     for sx in [-1.0f32, 1.0] {
         let p = |u: f32, v: f32, w: f32| at(Vec2::new(u * sx, v), w);
@@ -247,6 +291,11 @@ pub fn build() -> (Vec<SkinVertex>, Vec<u32>) {
         }
         pipe(&mut vs, &mut ix, &[p(0.645, 0.02, -0.012), p(0.645, -0.01, -0.012)], 0.0155, false, &brass);
         pipe(&mut vs, &mut ix, &[p(0.46, -0.16, -0.03), Vec3::new(0.46 * sx, 0.62, -0.84)], 0.016, false, &brass);
+    }
+    for v in &mut vs {
+        v.pos = place(Vec3::from_array(v.pos)).to_array();
+    }
+    for sx in [-1.0f32, 1.0] {
         // Argollas por donde pasan las riendas.
         let (v, _) = axes();
         let c = super::sleigh::REINS[if sx > 0.0 { 0 } else { 1 }];
@@ -254,6 +303,24 @@ pub fn build() -> (Vec<SkinVertex>, Vec<u32>) {
         pipe(&mut vs, &mut ix, &ring, 0.0045, true, &brass);
     }
     (vs, ix)
+}
+
+/// La palanca en su posición, en el espacio del trineo: triángulos sueltos.
+pub fn lever_mesh(f: f32) -> Vec<SkinVertex> {
+    let mat = |r, g, b, gloss, emissive| Material { color: Vec3::new(r, g, b), gloss, emissive, fur: 0.0 };
+    let (brass, red) = (mat(0.62, 0.40, 0.11, 1.0, 0.02), mat(0.50, 0.02, 0.012, 1.0, 0.10));
+    let y = (f.clamp(0.0, 1.0) * 2.0 - 1.0) * THROW;
+    let tip = at(Vec2::new(KNOB.0, LEVER.y + y), KNOB.1);
+    let foot = at(Vec2::new(KNOB.0, LEVER.y + y * 0.8), -0.010);
+    let d = (tip - foot).normalize();
+    let (mut vs, mut ix) = (Vec::new(), Vec::new());
+    sdf::tube(&mut vs, &mut ix, &[foot, foot.lerp(tip, 0.45), tip], &[0.0105, 0.0085, 0.0075], 10, false, 0, &brass);
+    sdf::tube(&mut vs, &mut ix, &[tip - d * 0.030, tip - d * 0.026, tip - d * 0.018], &[0.006, 0.013, 0.011], 12, false, 0, &brass);
+    let turn = |k: usize| (k as f32 / 8.0 * std::f32::consts::PI).sin_cos();
+    let path: Vec<Vec3> = (0..=8).map(|k| tip - d * turn(k).1 * 0.025).collect();
+    let radii: Vec<f32> = (0..=8).map(|k| (turn(k).0 * 0.027).max(0.0002)).collect();
+    sdf::tube(&mut vs, &mut ix, &path, &radii, 16, false, 0, &red);
+    ix.into_iter().map(|i| SkinVertex { pos: place(Vec3::from_array(vs[i as usize].pos)).to_array(), ..vs[i as usize] }).collect()
 }
 
 // ----------------------------------------------------------------- atlas
@@ -275,10 +342,10 @@ const PLATE: Cell = [1236.0, 776.0, 640.0, 64.0];
 /// Botones de latón: centro, medio tamaño y rótulo.
 const KEY_HALF: Vec2 = Vec2::new(0.051, 0.0125);
 const KEYS: [(Vec2, [&str; 2], Button); 4] = [
-    (Vec2::new(-0.537, -0.149), ["AYUDA", "HELP"], Button::Help),
-    (Vec2::new(-0.424, -0.149), ["VISTA", "VIEW"], Button::View),
-    (Vec2::new(-0.311, -0.149), ["PANTALLA", "SCREEN"], Button::Screen),
-    (Vec2::new(-0.198, -0.149), ["ATERRIZAR", "LAND"], Button::Land),
+    (Vec2::new(-0.537, -0.149), ["Ayuda", "Help"], Button::Help),
+    (Vec2::new(-0.424, -0.149), ["Vista", "View"], Button::View),
+    (Vec2::new(-0.311, -0.149), ["Pantalla", "Screen"], Button::Screen),
+    (Vec2::new(-0.198, -0.149), ["Aterrizar", "Land"], Button::Land),
 ];
 const KEY_CELLS: [Cell; 4] = [[1236.0, 848.0, 288.0, 64.0], [1532.0, 848.0, 288.0, 64.0], [1236.0, 920.0, 288.0, 64.0], [1532.0, 920.0, 288.0, 64.0]];
 const SANTA: Cell = [0.0, 1504.0, 358.0, 512.0];
@@ -286,9 +353,9 @@ const SANTA_FRONT: Cell = [366.0, 1504.0, 278.0, 512.0];
 const SANTA_BACK: Cell = [652.0, 1504.0, 278.0, 512.0];
 const PLAIN: Cell = [1900.0, 776.0, 32.0, 32.0];
 const MARK: Cell = [996.0, 880.0, 96.0, 96.0];
-const CHARS: &str = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:-+/>()'?";
+/// Las letras sueltas: el atlas de la tipografía, entero, en esta franja.
 const INK_Y: f32 = 1092.0;
-const BULB_Y: f32 = 1300.0;
+const LEVER_CELL: Cell = [960.0, 1504.0, 176.0, 512.0];
 
 struct Canvas {
     px: Vec<[f32; 4]>,
@@ -344,48 +411,20 @@ impl Canvas {
         self.small(cell, c, r, color, |p| (0..3).map(|k| -(t[(k + 1) % 3] - t[k]).normalize().perp_dot(p - t[k]) * turn).fold(f32::MIN, f32::max));
     }
 
-    /// Texto de trazo continuo centrado en `c`, de alto `size`, girado `angle` (horario).
+    /// Texto centrado en `c` con mayúsculas de alto `size`, girado `angle` (horario).
     fn text(&mut self, cell: Cell, c: Vec2, size: f32, angle: f32, color: [f32; 3], text: &str) {
-        let s = size / 6.0;
+        let (w, h, cover) = font::get().stamp(text, size / font::CAP);
         let (sn, cs) = angle.sin_cos();
-        let n = text.chars().count() as f32;
-        for (i, ch) in text.chars().enumerate() {
-            let place = |q: Vec2| {
-                let p = Vec2::new((q.x - 2.0 + (i as f32 - (n - 1.0) * 0.5) * 6.2) * s, (3.0 - q.y) * s);
-                c + Vec2::new(p.x * cs + p.y * sn, -p.x * sn + p.y * cs)
-            };
-            for (a, b) in strokes(ch) {
-                self.seg(cell, place(a), place(b), s * 0.52, color);
-            }
-        }
+        let at = |x: isize, y: isize| if x < 0 || y < 0 || x >= w as isize || y >= h as isize { 0.0 } else { cover[y as usize * w + x as usize] };
+        self.small(cell, c, (w as f32).hypot(h as f32) * 0.5, color, |p| {
+            let p = p - c;
+            let q = Vec2::new(p.x * cs - p.y * sn + w as f32 * 0.5 - 0.5, h as f32 * 0.5 - 0.5 - (p.x * sn + p.y * cs));
+            let (i, f) = (q.floor(), q - q.floor());
+            let (x, y) = (i.x as isize, i.y as isize);
+            let a = (at(x, y) * (1.0 - f.x) + at(x + 1, y) * f.x) * (1.0 - f.y) + (at(x, y + 1) * (1.0 - f.x) + at(x + 1, y + 1) * f.x) * f.y;
+            0.5 - a
+        });
     }
-}
-
-/// Une los puntos vecinos de la letra de 5×7 en trazos (x, y hacia abajo).
-fn strokes(ch: char) -> Vec<(Vec2, Vec2)> {
-    let g = glyph(ch);
-    let on = |x: i32, y: i32| (0..5).contains(&x) && (0..7).contains(&y) && g[y as usize] >> (4 - x) & 1 == 1;
-    let mut out = Vec::new();
-    for y in 0..7 {
-        for x in 0..5 {
-            if !on(x, y) {
-                continue;
-            }
-            let p = Vec2::new(x as f32, y as f32);
-            let mut alone = true;
-            for (dx, dy) in [(1, 0), (0, 1), (1, 1), (-1, 1)] {
-                let straight = dx == 0 || dy == 0;
-                if on(x + dx, y + dy) && (straight || (!on(x + dx, y) && !on(x, y + dy))) {
-                    out.push((p, p + Vec2::new(dx as f32, dy as f32)));
-                    alone = false;
-                }
-            }
-            if alone {
-                out.push((p, p));
-            }
-        }
-    }
-    out
 }
 
 fn dir(a: f32) -> Vec2 {
@@ -422,7 +461,7 @@ const AGL_MARKS: [f32; 7] = [0.0, 10.0, 30.0, 100.0, 300.0, 1000.0, 3000.0];
 /// Marcas del velocímetro (km/h): cada tramo corre más que el anterior.
 const SPEED_MARKS: [f32; 8] = [0.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 5000.0, 20_000.0];
 
-fn speed_fraction(v: f32) -> f32 {
+pub fn speed_fraction(v: f32) -> f32 {
     for k in 0..7 {
         let (a, b) = (SPEED_MARKS[k], SPEED_MARKS[k + 1]);
         if v < b {
@@ -432,7 +471,7 @@ fn speed_fraction(v: f32) -> f32 {
     1.0
 }
 
-fn speed_at(f: f32) -> f32 {
+pub fn speed_at(f: f32) -> f32 {
     let x = f.clamp(0.0, 1.0) * 7.0;
     let k = (x as usize).min(6);
     SPEED_MARKS[k] + (SPEED_MARKS[k + 1] - SPEED_MARKS[k]) * (x - k as f32)
@@ -489,7 +528,7 @@ fn bake() -> Vec<[f32; 4]> {
 
     // Relojes.
     let r = 192.0;
-    for (cell, title, unit) in [(F_SPEED, t("VELOCIDAD", "SPEED"), "KM/H"), (F_ALTI, t("ALTITUD", "ALTITUDE"), "X100 M"), (F_GROUND, t("SUELO", "GROUND"), t("METROS", "METERS"))] {
+    for (cell, title, unit) in [(F_SPEED, t("Velocidad", "Speed"), "km/h"), (F_ALTI, t("Altitud", "Altitude"), "x100 m"), (F_GROUND, t("Suelo", "Ground"), t("Metros", "Meters"))] {
         parchment(&mut cv, cell, r);
         cv.paint(cell, |p| ((p.length() - r * 0.965).abs() - 1.6, INK));
         let tick = |cv: &mut Canvas, a: f32, long: bool, c| cv.seg(cell, dir(a) * r * if long { 0.82 } else { 0.88 }, dir(a) * r * 0.95, if long { 3.0 } else { 1.4 }, c);
@@ -507,7 +546,7 @@ fn bake() -> Vec<[f32; 4]> {
                 if k % 5 == 0 {
                     cv.text(cell, dir(sweep(f)) * r * 0.67, r * 0.125, 0.0, if k >= 30 { RED } else { INK }, &{
                         let m = SPEED_MARKS[k / 5];
-                        if m >= 1000.0 { format!("{}K", m / 1000.0) } else { format!("{m}") }
+                        if m >= 1000.0 { format!("{}k", m / 1000.0) } else { format!("{m}") }
                     });
                 }
             }
@@ -516,15 +555,15 @@ fn bake() -> Vec<[f32; 4]> {
                 tick(&mut cv, sweep(k as f32 / 24.0), k % 4 == 0, if k <= 4 { RED } else { INK });
                 if k % 4 == 0 {
                     let m = AGL_MARKS[k / 4];
-                    let label = if m >= 1000.0 { format!("{}K", m / 1000.0) } else { format!("{m}") };
+                    let label = if m >= 1000.0 { format!("{}k", m / 1000.0) } else { format!("{m}") };
                     cv.text(cell, dir(sweep(k as f32 / 24.0)) * r * 0.64, r * 0.18, 0.0, if k <= 4 { RED } else { INK }, &label);
                 }
             }
         }
         // En el altímetro el 5 ocupa la parte baja: el rótulo va más adentro.
-        let (ty, uy) = if cell == F_ALTI { (0.38, -0.38) } else { (-0.62, -0.82) };
-        cv.text(cell, Vec2::new(0.0, ty * r), r * 0.092, 0.0, INK, title);
-        cv.text(cell, Vec2::new(0.0, uy * r), r * 0.092, 0.0, INK, unit);
+        let (ty, uy) = if cell == F_ALTI { (0.38, -0.38) } else { (-0.56, -0.78) };
+        cv.text(cell, Vec2::new(0.0, ty * r), r * 0.108, 0.0, INK, title);
+        cv.text(cell, Vec2::new(0.0, uy * r), r * 0.115, 0.0, INK, unit);
     }
 
     // Madera de nogal barnizada.
@@ -571,7 +610,7 @@ fn bake() -> Vec<[f32; 4]> {
         let k = if edge > -3.0 { 0.6 } else { 0.85 + 0.15 * grain(Vec2::new(p.x / 40.0, p.y)) };
         (edge, [0.58 * k, 0.38 * k, 0.12 * k])
     });
-    cv.text(PLATE, Vec2::ZERO, 24.0, 0.0, INK, t("MAPA (C) OPENSTREETMAP", "MAP (C) OPENSTREETMAP"));
+    cv.text(PLATE, Vec2::ZERO, 24.0, 0.0, INK, t("Mapa © OpenStreetMap", "Map © OpenStreetMap"));
     for ((_, text, _), cell) in KEYS.iter().zip(KEY_CELLS) {
         let text = t(text[0], text[1]);
         cv.paint(cell, |p| {
@@ -591,18 +630,29 @@ fn bake() -> Vec<[f32; 4]> {
     }
     cv.paint(PLAIN, |_| (-1.0, white));
 
-    // Alfabeto de tinta y alfabeto de foquitos (cada punto, una ampolleta).
-    for (i, ch) in CHARS.chars().enumerate() {
-        cv.text(ink_cell(i), Vec2::ZERO, 66.0, 0.0, white, &ch.to_string());
-        let (cell, g) = (bulb_cell(i), glyph(ch));
-        for (y, bits) in g.into_iter().enumerate() {
-            for x in 0..5 {
-                if bits >> (4 - x) & 1 == 1 || i == 0 {
-                    let c = Vec2::new((x as f32 - 2.0) * 12.0, (3.0 - y as f32) * 12.0);
-                    cv.small(cell, c, 6.0, white, |p| (p - c).length() - 5.0);
-                }
-            }
-        }
+    // Placa de la palanca: marcas, rótulos y la ranura.
+    let half = LEVER_CELL[3] * 0.5 / LEVER_HALF.y;
+    let slot = (KNOB.0 - LEVER.x) * half;
+    cv.paint(LEVER_CELL, |p| {
+        let k = 0.80 + 0.20 * grain(p / 30.0) - 0.25 * (p.y / 256.0).powi(4);
+        ((p.x.abs() - 84.0).max(p.y.abs() - 252.0), [0.74 * k, 0.60 * k, 0.37 * k])
+    });
+    let reach = THROW * half;
+    cv.seg(LEVER_CELL, Vec2::new(slot, -reach - 4.0), Vec2::new(slot, reach + 4.0), 15.0, [0.30, 0.19, 0.05]);
+    cv.seg(LEVER_CELL, Vec2::new(slot, -reach - 4.0), Vec2::new(slot, reach + 4.0), 11.0, [0.004; 3]);
+    for (k, m) in SPEED_MARKS.into_iter().enumerate() {
+        let y = (k as f32 / 7.0 * 2.0 - 1.0) * reach;
+        let ink = if k == 0 { RED } else { INK };
+        cv.seg(LEVER_CELL, Vec2::new(slot - 32.0, y), Vec2::new(slot - 20.0, y), 2.2, ink);
+        let label = if k == 0 { t("Alto", "Stop").to_string() } else if m >= 1000.0 { format!("{}k", m / 1000.0) } else { format!("{m}") };
+        cv.text(LEVER_CELL, Vec2::new(if k == 0 { -44.0 } else { -40.0 }, y), 21.0, 0.0, ink, &label);
+    }
+    cv.text(LEVER_CELL, Vec2::new(0.0, reach + 42.0), 20.0, 0.0, INK, "km/h");
+    cv.text(LEVER_CELL, Vec2::new(-4.0, -reach - 40.0), 17.0, 0.0, RED, t("y a tierra", "and land"));
+
+    // Letras sueltas para letreros y rótulos.
+    for (p, c) in cv.px[INK_Y as usize * AW..].iter_mut().zip(&font::get().cover) {
+        *p = [*c as f32 / 255.0; 4];
     }
     cv.px
 }
@@ -653,18 +703,6 @@ pub fn icon(size: u32) -> Vec<u8> {
     out
 }
 
-fn ink_cell(i: usize) -> Cell {
-    [(i % 30) as f32 * 68.0, INK_Y + (i / 30) as f32 * 92.0, 64.0, 88.0]
-}
-
-fn bulb_cell(i: usize) -> Cell {
-    [(i % 28) as f32 * 72.0, BULB_Y + (i / 28) as f32 * 90.0, 72.0, 88.0]
-}
-
-fn char_index(c: char) -> usize {
-    CHARS.chars().position(|k| k == c).unwrap_or(0)
-}
-
 /// Pinta el atlas y lo sube con sus reducciones.
 pub fn atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
     const MIPS: u32 = 5;
@@ -692,6 +730,7 @@ pub struct Needles {
     agl: f32,
     bug: f32,
     gear: f32,
+    pub lever: f32,
 }
 
 struct Decals {
@@ -707,7 +746,7 @@ impl Decals {
             let p = Vec2::new(x * half.x, y * half.y);
             let p = Vec2::new(p.x * co + p.y * s, -p.x * s + p.y * co);
             PanelVertex {
-                pos: at(c + p, w).to_array(),
+                pos: place(at(c + p, w)).to_array(),
                 normal,
                 uv: [(cell[0] + cell[2] * (x * 0.5 + 0.5)) / AW as f32, (cell[1] + cell[3] * (0.5 - y * 0.5)) / AH as f32],
                 tint,
@@ -750,22 +789,41 @@ impl Decals {
         self.quad(c, half, w, angle, NEEDLE, [color[0], color[1], color[2], 1.0], 0.10, 0.4);
     }
 
-    fn sign(&mut self, c: Vec2, text: &str, time: f32) {
-        let chars: Vec<char> = text.chars().collect();
-        let inner = SIGN_HALF.x - 0.009;
-        let adv = inner * 2.0 / SIGN_CHARS as f32;
-        let half = Vec2::new(adv * 0.5, adv * 0.5 * 88.0 / 72.0);
-        // Lo que no cabe va pasando.
-        let shift = if chars.len() > SIGN_CHARS { (time * 3.5) as usize } else { 0 };
-        let pad = SIGN_CHARS.saturating_sub(chars.len()) / 2;
-        for k in 0..SIGN_CHARS {
-            let p = c + Vec2::new((k as f32 + 0.5) * adv - inner, 0.0);
-            self.quad(p, half, 0.0055, 0.0, bulb_cell(0), [0.05, 0.022, 0.010, 1.0], 0.10, 0.3);
-            let ch = if chars.len() > SIGN_CHARS { chars.get((k + shift) % (chars.len() + 3)) } else { k.checked_sub(pad).and_then(|i| chars.get(i)) };
-            if let Some(i) = ch.map(|c| char_index(*c)).filter(|i| *i > 0) {
-                let flick = 1.0 + 0.06 * (time * 13.0 + k as f32 * 1.9).sin();
-                self.quad(p, half, 0.006, 0.0, bulb_cell(i), [1.0, 0.50, 0.13, 1.0], 1.5 * flick, 0.0);
+    /// Texto centrado en `c` con letras de `em`; lo que salga de `half` a los
+    /// lados no se dibuja. `slide` lo corre hacia la izquierda.
+    #[allow(clippy::too_many_arguments)]
+    fn text(&mut self, c: Vec2, em: f32, w: f32, text: &str, tint: [f32; 4], emis: f32, half: f32, slide: f32) {
+        let f = font::get();
+        let left = -f.width(text) * em * 0.5 - slide;
+        for (pen, g) in f.layout(text) {
+            let (a, b) = (left + (pen + g.min[0]) * em, left + (pen + g.min[0] + g.size[0]) * em);
+            let (a1, b1) = (a.max(-half), b.min(half));
+            if a1 >= b1 {
+                continue;
             }
+            let k = g.cell[2] / (b - a);
+            let cell = [g.cell[0] + (a1 - a) * k, INK_Y + g.cell[1], (b1 - a1) * k, g.cell[3]];
+            let y = font::CAP * 0.5 - g.min[1] - g.size[1] * 0.5;
+            self.quad(c + Vec2::new((a1 + b1) * 0.5, (y - font::CAP) * em), Vec2::new((b1 - a1) * 0.5, g.size[1] * em * 0.5), w, 0.0, cell, tint, emis, 0.0);
+        }
+    }
+
+    /// Letrero encendido; lo que no cabe va pasando.
+    fn sign(&mut self, c: Vec2, text: &str, time: f32) {
+        let inner = SIGN_HALF.x - 0.010;
+        let wide = font::get().width(text);
+        let em = (inner * 2.0 / wide.max(1.0)).clamp(0.027, 0.040);
+        self.quad(c, SIGN_HALF - Vec2::splat(0.003), 0.0050, 0.0, PLAIN, [0.035, 0.012, 0.005, 1.0], 0.25, 0.3);
+        let flick = 1.0 + 0.04 * (time * 11.0).sin();
+        let tint = [1.0, 0.56, 0.17, 1.0];
+        if wide * em <= inner * 2.0 {
+            self.text(c, em, 0.006, text, tint, 1.3 * flick, inner, 0.0);
+        } else {
+            // Dos copias seguidas, para que la vuelta no se note.
+            let lap = wide * em + 0.08;
+            let slide = (time * 0.045).rem_euclid(lap) - (lap - inner * 2.0) * 0.5 + 0.0;
+            self.text(c, em, 0.006, text, tint, 1.3 * flick, inner, slide);
+            self.text(c, em, 0.006, text, tint, 1.3 * flick, inner, slide - lap);
         }
     }
 }
@@ -776,7 +834,7 @@ impl Needles {
         let wrap = |a: f32| (a + PI).rem_euclid(TAU) - PI;
         let agl = agl_fraction(d.agl.unwrap_or(0.0));
         if !self.ready {
-            *self = Self { ready: true, heading: d.yaw, speed: d.kmh, altitude: d.altitude, agl, bug: d.bearing.unwrap_or(d.yaw), ..Default::default() };
+            *self = Self { ready: true, lever: d.lever, heading: d.yaw, speed: d.kmh, altitude: d.altitude, agl, bug: d.bearing.unwrap_or(d.yaw), ..Default::default() };
         }
         // La rosa flota: sigue al rumbo como un péndulo muy amortiguado.
         let steps = (dt / 0.01).ceil().max(1.0);
@@ -789,6 +847,7 @@ impl Needles {
         self.speed += (d.kmh - self.speed) * ease(5.0);
         self.altitude += (d.altitude - self.altitude) * ease(6.0);
         self.agl += (agl - self.agl) * ease(5.0);
+        self.lever += (d.lever - self.lever) * ease(9.0);
         self.gear = (self.gear + dt * (0.15 + d.kmh / 260.0)).rem_euclid(TAU * 240.0);
         if let Some(b) = d.bearing {
             self.bug += wrap(b - self.bug) * ease(4.0);
@@ -829,18 +888,14 @@ impl Needles {
         for (k, ch) in digits.chars().enumerate() {
             let p = GIFTS + Vec2::new((k as f32 * 2.0 - 3.0) * dw, 0.0);
             q.quad(p, Vec2::new(dw - 0.0012, GIFT_HALF.y - 0.003), 0.0055, 0.0, PLAIN, [0.70, 0.58, 0.38, 1.0], glow, 0.3);
-            q.quad(p, Vec2::new(0.0145, 0.0200), 0.006, 0.0, ink_cell(char_index(ch)), [INK[0], INK[1], INK[2], 1.0], 0.0, 0.0);
+            q.text(p, 0.046, 0.006, ch.encode_utf8(&mut [0; 4]), [INK[0], INK[1], INK[2], 1.0], 0.0, 1.0, 0.0);
         }
         let mut label = |c: Vec2, size: f32, text: &str| {
-            let n = text.len() as f32;
-            for (k, ch) in text.chars().enumerate() {
-                let p = c + Vec2::new((k as f32 - (n - 1.0) * 0.5) * size * 0.92, 0.0);
-                q.quad(p, Vec2::new(size * 0.485, size * 0.667), 0.003, 0.0, ink_cell(char_index(ch)), [0.80, 0.55, 0.20, 1.0], 0.22, 0.5);
-            }
+            q.text(c, size * 1.25, 0.003, text, [0.86, 0.60, 0.22, 1.0], 0.30, 1.0, 0.0);
         };
-        label(GIFTS - Vec2::new(0.0, GIFT_HALF.y + 0.017), 0.016, t("REGALOS", "GIFTS"));
-        label(LAMPS[0] + Vec2::new(-0.060, 0.0), 0.0135, t("PILOTO", "PILOT"));
-        label(LAMPS[1] + Vec2::new(-0.060, 0.0), 0.0135, t("MUSICA", "MUSIC"));
+        label(GIFTS - Vec2::new(0.0, GIFT_HALF.y + 0.017), 0.016, t("Regalos", "Gifts"));
+        label(LAMPS[0] + Vec2::new(-0.060, 0.0), 0.0135, t("Piloto", "Pilot"));
+        label(LAMPS[1] + Vec2::new(-0.060, 0.0), 0.0135, t("Música", "Music"));
         for (c, on, color) in [(LAMPS[0], d.auto, [0.15, 1.0, 0.30]), (LAMPS[1], d.music, [1.0, 0.45, 0.10])] {
             let k = if on { 1.0 } else { 0.16 };
             q.quad(c, Vec2::splat(0.0115), 0.006, 0.0, JEWEL, [color[0] * k, color[1] * k, color[2] * k, 1.0], if on { 1.3 } else { 0.1 }, 0.8);
@@ -849,6 +904,7 @@ impl Needles {
             q.quad(*c + Vec2::new(0.002, -0.003), KEY_HALF, 0.002, 0.0, cell, [0.0, 0.0, 0.0, 0.6], 0.0, 0.0);
             q.quad(*c, KEY_HALF, 0.005, 0.0, cell, full, 0.24, 0.7);
         }
+        q.quad(LEVER, LEVER_HALF, 0.0025, 0.0, LEVER_CELL, lit, glow * 1.1, 0.06);
         q.sign(SIGNS[0], &d.place, time);
         q.sign(SIGNS[1], &d.mode, time);
         q.quad(Vec2::new(0.400, -0.149), Vec2::new(0.120, 0.012), 0.002, 0.0, PLATE, full, 0.12, 0.6);
@@ -868,7 +924,7 @@ mod tests {
     #[test]
     fn botones_desde_el_asiento() {
         let eye = super::super::sleigh::EYE;
-        let hit = |p: Vec2| pick(eye, (at(p, 0.008) - eye).normalize());
+        let hit = |p: Vec2| pick(eye, (place(at(p, 0.008)) - eye).normalize());
         assert_eq!(hit(LAMPS[1]), Some(Button::Music));
         assert_eq!(hit(LAMPS[0]), Some(Button::Pilot));
         assert_eq!(hit(SIGNS[0]), Some(Button::Destinations));
@@ -880,6 +936,13 @@ mod tests {
         match hit(SPEED.0 + dir(sweep(speed_fraction(300.0))) * SPEED.1 * 0.7) {
             Some(Button::Speed(v)) => assert!((v - 300.0).abs() < 1.0, "{v}"),
             other => panic!("{other:?}"),
+        }
+        for f in [0.0, 0.4, 1.0] {
+            let knob = place(at(Vec2::new(KNOB.0, LEVER.y + (f * 2.0 - 1.0) * THROW), KNOB.1));
+            match pick(eye, (knob - eye).normalize()) {
+                Some(Button::Lever(g)) => assert!((f - g).abs() < 0.01, "{f} {g}"),
+                other => panic!("{other:?}"),
+            }
         }
         assert_eq!(hit(Vec2::new(0.0, 0.5)), None);
         assert_eq!(pick(eye, Vec3::Y), None);

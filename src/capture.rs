@@ -119,6 +119,10 @@ pub fn run(job: &Job) -> Result<()> {
         }
         let camera = game.step(&gpu.device, &gpu.queue, &mut renderer, &Controls::default(), dt, time, true);
         let t1 = std::time::Instant::now();
+        if std::env::var_os("TRINEO_VIAJE").is_some() && i % (fps / 2) == 0 {
+            let p = game.flight.pose;
+            println!("{time:.1} {:.0} {:.0} {:.2} {:.2} {:.2}", p.pos.y, p.speed, p.yaw, p.pitch, p.roll);
+        }
         if !game.frozen && game.pilot.label() != last_label {
             last_label = game.pilot.label();
             let p = game.flight.pose;
