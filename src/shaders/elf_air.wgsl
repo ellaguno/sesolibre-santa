@@ -40,7 +40,7 @@ fn vs(@builtin(vertex_index) vi: u32, @location(0) pos: vec3<f32>, @location(1) 
         let t = G.cam_pos.w * 0.27 + e.phase * 7.0;
         let age = fract(t);
         let f = vec3<f32>(cos(e.face), 0.0, sin(e.face));
-        let at = e.feet + vec3<f32>(0.0, e.tall * 0.845 + age * 0.12, 0.0) + f * (0.13 + age * 0.30);
+        let at = e.feet + vec3<f32>(0.0, e.tall * select(0.845, 0.765, e.who == 2.0) + age * 0.12, 0.0) + f * (0.13 + age * 0.30);
         let d = normalize(at);
         let rx = normalize(cross(d, vec3<f32>(0.0, 1.0, 0.0)));
         let r = 0.04 + 0.15 * sqrt(age);

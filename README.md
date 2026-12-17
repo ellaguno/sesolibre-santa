@@ -124,5 +124,5 @@ El código se publica con licencia [Apache 2.0](LICENSE).
 - **Luna**: CGI Moon Kit, NASA Scientific Visualization Studio.
 - **Muestras de instrumentos**: VSCO 2 Community Edition, Versilian Studios
   ([detalle](assets/audio/CREDITOS.md)).
-- **Figuras de Santa y del elfo**: imágenes aportadas por el autor, generadas con Gemini.
+- **Figuras de Santa y de los elfos**: imágenes aportadas por el autor, generadas con Gemini.
 - **Villancicos**: de dominio público, con arreglos propios.

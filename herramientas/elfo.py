@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Pasa una hoja de personaje (cinco vistas en fila sobre fondo transparente:
 frente, 3/4 de frente, perfil a la derecha, 3/4 de espalda y espalda) a la tira
-de celdas de 288x720 que usa el juego.  elfo.py HOJA.png assets/elfo_N.png"""
+de celdas de 288x720 que usa el juego.  elfo.py HOJA.png assets/elfo_N.png [ALTO]"""
 import sys
 import numpy as np
 from PIL import Image
 from scipy import ndimage as nd
 
-CW, CH, TALL, FEET = 288, 720, 690, 704
+CW, CH, FEET = 288, 720, 704
+# Alto de la figura: 690, o menos si es más bajo o no cabe a lo ancho.
+TALL = int(sys.argv[3]) if len(sys.argv) > 3 else 690
 im = np.array(Image.open(sys.argv[1]).convert("RGBA"))
 lab, _ = nd.label(im[..., 3] > 40)
 figs = [(s[1].start, i + 1, s) for i, s in enumerate(nd.find_objects(lab)) if (s[0].stop - s[0].start) > im.shape[0] * 0.5]

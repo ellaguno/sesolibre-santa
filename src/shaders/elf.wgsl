@@ -8,6 +8,7 @@ struct VsOut {
     @location(4) @interpolate(flat) blend: f32,
     @location(5) @interpolate(flat) right: vec2<f32>,
     @location(6) @interpolate(flat) cloth: vec3<f32>,
+    @location(7) @interpolate(flat) who: f32,
 };
 
 @vertex
@@ -32,6 +33,7 @@ fn vs(@builtin(vertex_index) vi: u32, @location(0) pos: vec3<f32>, @location(1) 
     o.p = p;
     o.blend = v.mix;
     o.right = right;
+    o.who = e.who;
     o.cloth = cloth.rgb * cloth.rgb;
     return o;
 }
@@ -40,9 +42,12 @@ fn shade(in: VsOut) -> vec4<f32> {
     let t = mix(textureSample(strip, strip_samp, in.uva), textureSample(strip, strip_samp, in.uvb), in.blend);
     if (t.a < 0.01) { return vec4<f32>(0.0); }
     var albedo = t.rgb / t.a;
-    // El paño es lo único tan rojo: se tiñe conservando su trama.
-    let wool = 1.0 - smoothstep(0.13, 0.24, albedo.g / max(albedo.r, 1e-4));
-    albedo = mix(albedo, in.cloth * (albedo.r / 0.127), wool);
+    // El paño es lo único tan rojo: se tiñe conservando su trama. El tercer
+    // elfo lleva el abrigo verde y el pantalón rojo, que se queda como está.
+    let red = vec2<f32>(1.0 - smoothstep(0.13, 0.24, albedo.g / max(albedo.r, 1e-4)), albedo.r / 0.127);
+    let green = vec2<f32>(1.0 - smoothstep(0.62, 0.85, albedo.r / max(albedo.g, 1e-4)), albedo.g / 0.055);
+    let wool = select(red, green, in.who == 2.0);
+    albedo = mix(albedo, in.cloth * wool.y, wool.x);
 
     // Volumen aproximado: un cilindro de cara a quien mira.
     let to = vec2<f32>(-in.right.y, in.right.x);
