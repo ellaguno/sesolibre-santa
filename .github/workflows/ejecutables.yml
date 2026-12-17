@@ -98,7 +98,7 @@ jobs:
           empaque/macos/empaquetar.sh "$d/trineo" "$VERSION" "$d.dmg"
           if [ -n "$CERT" ] && [ -n "$API_KEY" ]; then
             printf %s "$API_KEY" > "$RUNNER_TEMP/api.p8"
-            xcrun notarytool submit "$d.dmg" --key "$RUNNER_TEMP/api.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" --wait --timeout 30m
+            xcrun notarytool submit "$d.dmg" --key "$RUNNER_TEMP/api.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" --wait --timeout 90m
             rm "$RUNNER_TEMP/api.p8"
             xcrun stapler staple "$d.dmg"
             spctl -a -vv -t open --context context:primary-signature "$d.dmg"
