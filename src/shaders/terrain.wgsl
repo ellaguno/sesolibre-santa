@@ -66,35 +66,6 @@ fn regolith(in: VsOut, base_n: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(albedo * (moon_light(0.0) * lit * 0.36 + earthlight), 1.0);
 }
 
-// Charcos de luz de la aldea del Polo: los bastones de la avenida y de la
-// plaza, el árbol gigante y los talleres.
-fn lamp_pool(d: vec2<f32>, h: f32) -> f32 {
-    let r2 = dot(d, d) + h * h;
-    return h / (r2 * sqrt(r2));
-}
-
-fn village_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    let p = world.xz - vec2<f32>(-58.0, 0.0);
-    let r = length(p);
-    if (r > 400.0) { return vec3<f32>(0.0); }
-    var w = 0.0;
-    // Seis pares de bastones a lo largo de la avenida.
-    let k = clamp(round((p.x - 13.0) / 7.2), 0.0, 5.0);
-    for (var i = -1.0; i <= 1.0; i += 1.0) {
-        let x = 13.0 + (k + i) * 7.2;
-        if (x < 12.0 || x > 50.0) { continue; }
-        w += lamp_pool(vec2<f32>(p.x - x, abs(p.y) - 4.5), 3.2);
-    }
-    // Dieciocho en la plaza, menos los que tapan el taller y la avenida.
-    let a = round(atan2(p.y, p.x) * 18.0 / (2.0 * PI)) * 2.0 * PI / 18.0;
-    let d = vec2<f32>(cos(a), sin(a));
-    if (d.x < 0.93 && d.x > -0.9) { w += lamp_pool(p - d * 25.9, 3.2); }
-    // El árbol ilumina toda la plaza, y las casas su entorno.
-    let tree = 30.0 * lamp_pool(p, 11.0);
-    let homes = 0.012 * exp(-pow((r - 84.0) / 22.0, 2.0)) + 0.02 * exp(-dot(p + vec2<f32>(36.0, 0.0), p + vec2<f32>(36.0, 0.0)) / 900.0);
-    return (vec3<f32>(1.0, 0.60, 0.28) * (w * 2.6 + homes * 2.0) + vec3<f32>(1.0, 0.72, 0.50) * tree * 0.5) * (0.4 + 0.6 * n.y);
-}
-
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let t = textureSampleLevel(tile_tex, tile_samp, in.uv, 0.0);

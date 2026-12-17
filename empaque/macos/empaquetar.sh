@@ -23,5 +23,10 @@ fi
 codesign --verify --strict --verbose=2 "$app"
 cp "$raiz/README.md" "$tmp/dmg/LEEME.md"
 ln -s /Applications "$tmp/dmg/Applications"
-hdiutil create -volname "Trineo Nocturno" -srcfolder "$tmp/dmg" -format UDZO -ov "$dmg"
+# `hdiutil` falla a ratos con «Resource busy» en las máquinas de GitHub.
+for intento in 1 2 3 4 5; do
+  hdiutil create -volname "Trineo Nocturno" -srcfolder "$tmp/dmg" -format UDZO -ov "$dmg" && break
+  [ "$intento" = 5 ] && exit 1
+  sleep 10
+done
 if [ -n "${FIRMA:-}" ]; then codesign --force --timestamp --sign "$FIRMA" "$dmg"; fi

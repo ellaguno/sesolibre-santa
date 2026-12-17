@@ -528,13 +528,13 @@ impl Game {
     // ----------------------------------------------------------------- paso
 
     /// Cambia de lugar o de mundo.
-    fn arrive(&mut self, device: &wgpu::Device, renderer: &mut Renderer, j: Jump) {
+    fn arrive(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, renderer: &mut Renderer, j: Jump) {
         // Se conserva la hora solar: allá también es de noche.
         self.settings.unix_start -= (j.lon - self.settings.lon) / 360.0 * 86_400.0;
         (self.settings.lat, self.settings.lon) = (j.lat, j.lon);
         self.delivered_before += renderer.town.life.delivered;
         self.proj = Projection::of(j.world, j.lat, j.lon);
-        renderer.relocate(device, self.proj);
+        renderer.relocate(device, queue, self.proj);
         self.places = Places::new(self.proj);
         self.anchor = (0.0, 0.0);
         self.frozen = false;
@@ -642,7 +642,7 @@ impl Game {
         }
         if self.fade <= 0.0 || block {
             if let Some(j) = self.jump.take() {
-                self.arrive(device, renderer, j);
+                self.arrive(device, queue, renderer, j);
             }
         }
         self.clock = time;

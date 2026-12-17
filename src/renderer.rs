@@ -176,7 +176,7 @@ pub(crate) fn tex_view(r: &wgpu::TextureView) -> wgpu::BindingResource<'_> {
     wgpu::BindingResource::TextureView(r)
 }
 
-fn sampler(device: &wgpu::Device, u: wgpu::AddressMode, v: wgpu::AddressMode) -> wgpu::Sampler {
+pub(crate) fn sampler(device: &wgpu::Device, u: wgpu::AddressMode, v: wgpu::AddressMode) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
         address_mode_u: u,
         address_mode_v: v,
@@ -217,6 +217,51 @@ pub(crate) fn upload(queue: &wgpu::Queue, tex: &wgpu::Texture, mip: u32, size: (
         wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.0 * bytes_per_px), rows_per_image: Some(size.1) },
         wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: size.2 },
     );
+}
+
+/// Imagen RGBA a color lineal con alfa premultiplicado.
+pub(crate) fn decode_figure(bytes: &[u8]) -> anyhow::Result<(usize, usize, Vec<[f32; 4]>)> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
+    let mut data = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
+    let info = reader.next_frame(&mut data)?;
+    anyhow::ensure!(info.color_type == png::ColorType::Rgba && info.bit_depth == png::BitDepth::Eight, "formato inesperado");
+    let lin: Vec<f32> = (0..256)
+        .map(|b| {
+            let v = b as f32 / 255.0;
+            if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        })
+        .collect();
+    let px = data[..info.buffer_size()]
+        .chunks_exact(4)
+        .map(|p| {
+            let a = p[3] as f32 / 255.0;
+            [lin[p[0] as usize] * a, lin[p[1] as usize] * a, lin[p[2] as usize] * a, a]
+        })
+        .collect();
+    Ok((info.width as usize, info.height as usize, px))
+}
+
+/// Sube una textura sRGB y sus reducciones, promediadas en lineal.
+pub(crate) fn upload_mips(queue: &wgpu::Queue, tex: &wgpu::Texture, mut px: Vec<[f32; 4]>, size: (usize, usize), mips: u32) {
+    let (mut w, mut h) = size;
+    for mip in 0..mips {
+        let enc = |v: f32| {
+            let v = v.clamp(0.0, 1.0);
+            let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+            (s * 255.0 + 0.5) as u8
+        };
+        let bytes: Vec<u8> = px.iter().flat_map(|p| [enc(p[0]), enc(p[1]), enc(p[2]), (p[3] * 255.0 + 0.5) as u8]).collect();
+        upload(queue, tex, mip, (w as u32, h as u32, 1), 4, &bytes);
+        let (nw, nh) = (w / 2, h / 2);
+        px = (0..nw * nh)
+            .map(|i| {
+                let (x, y) = (i % nw * 2, i / nw * 2);
+                let q = [px[y * w + x], px[y * w + x + 1], px[(y + 1) * w + x], px[(y + 1) * w + x + 1]];
+                std::array::from_fn(|k| q.iter().map(|p| p[k]).sum::<f32>() * 0.25)
+            })
+            .collect();
+        (w, h) = (nw, nh);
+    }
 }
 
 const RT: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT.union(wgpu::TextureUsages::TEXTURE_BINDING);
@@ -509,7 +554,7 @@ impl Renderer {
         });
         let terrain = Terrain::new(device, &scene_layout, proj);
         let team = Team::new(device, queue, &scene_layout);
-        let town = Town::new(device, &scene_layout, proj);
+        let town = Town::new(device, queue, &scene_layout, proj);
 
         let targets = Self::make_targets(device, &layouts, &clamp_samp, &noise_base, &noise_detail, width, height);
         Ok(Self {
@@ -600,9 +645,9 @@ impl Renderer {
     }
 
     /// Cambia el origen del mundo: terreno y poblaciones empiezan de cero allí.
-    pub fn relocate(&mut self, device: &wgpu::Device, proj: Projection) {
+    pub fn relocate(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, proj: Projection) {
         self.terrain = Terrain::new(device, &self.scene_layout, proj);
-        self.town = Town::new(device, &self.scene_layout, proj);
+        self.town = Town::new(device, queue, &self.scene_layout, proj);
     }
 
     /// Geometría del letrero para el próximo cuadro.

@@ -609,18 +609,11 @@ fn bake() -> Vec<[f32; 4]> {
 
 /// Copia al atlas la figura recortada de Santa sentado.
 fn santa(cv: &mut Canvas, cell: Cell, bytes: &[u8]) -> anyhow::Result<()> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
-    let mut data = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
-    let info = reader.next_frame(&mut data)?;
-    anyhow::ensure!(info.color_type == png::ColorType::Rgba && (info.width, info.height) == (cell[2] as u32, cell[3] as u32), "formato inesperado");
-    let lin = |b: u8| {
-        let v = b as f32 / 255.0;
-        if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    };
-    for (i, p) in data.chunks_exact(4).enumerate() {
-        let (x, y) = (i % info.width as usize, i / info.width as usize);
-        let a = p[3] as f32 / 255.0;
-        cv.px[(cell[1] as usize + y) * AW + cell[0] as usize + x] = [lin(p[0]) * a, lin(p[1]) * a, lin(p[2]) * a, a];
+    let (w, h, px) = renderer::decode_figure(bytes)?;
+    anyhow::ensure!((w, h) == (cell[2] as usize, cell[3] as usize), "tamaño inesperado");
+    for (y, row) in px.chunks_exact(w).enumerate() {
+        let at = (cell[1] as usize + y) * AW + cell[0] as usize;
+        cv.px[at..at + w].copy_from_slice(row);
     }
     Ok(())
 }
@@ -682,26 +675,7 @@ pub fn atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
         mips: MIPS,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
     });
-    let mut px = bake();
-    let (mut w, mut h) = (AW, AH);
-    for mip in 0..MIPS {
-        let enc = |v: f32| {
-            let v = v.clamp(0.0, 1.0);
-            let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
-            (s * 255.0 + 0.5) as u8
-        };
-        let bytes: Vec<u8> = px.iter().flat_map(|p| [enc(p[0]), enc(p[1]), enc(p[2]), (p[3] * 255.0 + 0.5) as u8]).collect();
-        renderer::upload(queue, &tex, mip, (w as u32, h as u32, 1), 4, &bytes);
-        let (nw, nh) = (w / 2, h / 2);
-        px = (0..nw * nh)
-            .map(|i| {
-                let (x, y) = (i % nw * 2, i / nw * 2);
-                let q = [px[y * w + x], px[y * w + x + 1], px[(y + 1) * w + x], px[(y + 1) * w + x + 1]];
-                std::array::from_fn(|k| q.iter().map(|p| p[k]).sum::<f32>() * 0.25)
-            })
-            .collect();
-        (w, h) = (nw, nh);
-    }
+    renderer::upload_mips(queue, &tex, bake(), (AW, AH), MIPS);
     tex.create_view(&Default::default())
 }
 

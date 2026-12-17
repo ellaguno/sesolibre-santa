@@ -5,6 +5,7 @@
 //! aportan puntos de luz (farolas, ventanas, guirnaldas).
 
 mod build;
+mod elves;
 mod life;
 
 use std::{
@@ -41,6 +42,7 @@ struct Tile {
     mesh: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
     lights: Option<(wgpu::Buffer, u32)>,
     smoke: Option<(wgpu::Buffer, u32)>,
+    elves: Option<(wgpu::Buffer, u32)>,
     buildings: u32,
     roads: Vec<RoadPath>,
     cars: Vec<life::Car>,
@@ -69,6 +71,8 @@ pub struct Town {
     mesh_pipeline: wgpu::RenderPipeline,
     light_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
+    /// Solo en el Polo.
+    elves: Option<elves::Elves>,
     draw: Vec<TileKey>,
     /// Teselas completas cercanas, se vean o no: ahí sigue la vida.
     active: Vec<TileKey>,
@@ -77,7 +81,7 @@ pub struct Town {
 }
 
 impl Town {
-    pub fn new(device: &wgpu::Device, scene_layout: &wgpu::BindGroupLayout, proj: Projection) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, scene_layout: &wgpu::BindGroupLayout, proj: Projection) -> Self {
         let (jobs, job_rx) = mpsc::channel::<TileKey>();
         let (done_tx, done) = mpsc::channel();
         let whereabouts = Arc::new(Mutex::new((0.0, 0.0)));
@@ -145,8 +149,10 @@ impl Town {
         });
 
         let life = life::Life::new(device, scene_layout, &tile_layout);
+        let elves = (proj.world == World::Pole).then(|| elves::Elves::new(device, queue, scene_layout, &tile_layout).map_err(|e| log::warn!("elfos: {e:#}")).ok()).flatten();
         Self {
             life,
+            elves,
             active: Vec::new(),
             proj,
             tiles: HashMap::new(),
@@ -218,6 +224,7 @@ impl Town {
             }),
             lights: (!d.lights.is_empty()).then(|| (buf("luces", bytemuck::cast_slice(&d.lights), wgpu::BufferUsages::VERTEX), d.lights.len() as u32)),
             smoke: (!d.smoke.is_empty()).then(|| (buf("humo", bytemuck::cast_slice(&d.smoke), wgpu::BufferUsages::VERTEX), d.smoke.len() as u32)),
+            elves: (!d.elves.is_empty()).then(|| (buf("elfos", bytemuck::cast_slice(&d.elves), wgpu::BufferUsages::VERTEX), d.elves.len() as u32)),
             buildings: d.buildings,
             cars: life::spawn_cars(&d.roads, d.key.x.wrapping_mul(31) ^ d.key.y),
             ends: life::ends(&d.roads),
@@ -375,12 +382,22 @@ impl Town {
             pass.draw_indexed(0..*count, 0, 0..1);
         }
         self.life.draw_props(pass);
+        if let Some(e) = &self.elves {
+            e.draw(pass, self.elf_tiles());
+        }
+    }
+
+    fn elf_tiles(&self) -> impl Iterator<Item = (&wgpu::BindGroup, &wgpu::Buffer, u32)> {
+        self.ready_tiles().filter_map(|t| t.elves.as_ref().map(|(buf, count)| (&t.bind, buf, *count)))
     }
 
     /// Humo y puntos de luz: al final, mezclados sobre lo opaco.
     pub fn draw_effects(&self, pass: &mut wgpu::RenderPass<'_>) {
         if !self.visible {
             return;
+        }
+        if let Some(e) = &self.elves {
+            e.draw_soft(pass, self.elf_tiles());
         }
         pass.set_pipeline(&self.smoke_pipeline);
         for t in self.ready_tiles() {

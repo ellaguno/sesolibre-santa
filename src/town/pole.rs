@@ -5,7 +5,7 @@ use std::f32::consts::{PI, TAU};
 
 use glam::{Vec2, Vec3};
 
-use super::*;
+use super::{super::elves::Elf, *};
 use crate::terrain::build::VILLAGE;
 
 /// Subtipos de la superficie MAGIC (primer byte de `seed`).
@@ -20,7 +20,6 @@ const GREEN: Vec3 = Vec3::new(0.03, 0.20, 0.07);
 const GOLD: Vec3 = Vec3::new(0.75, 0.50, 0.12);
 const CREAM: Vec3 = Vec3::new(0.78, 0.68, 0.50);
 const WOOD: Vec3 = Vec3::new(0.20, 0.11, 0.055);
-const SKIN: Vec3 = Vec3::new(0.62, 0.40, 0.29);
 const JOLLY: [Vec3; 6] = [RED, GREEN, Vec3::new(0.06, 0.14, 0.42), GOLD, Vec3::new(0.34, 0.06, 0.30), Vec3::new(0.05, 0.30, 0.32)];
 
 struct Build<'a, 'b> {
@@ -292,34 +291,13 @@ impl Build<'_, '_> {
         self.cuboid(at, y, axis, Vec2::new(s * 0.13, half.y * 1.03), tall * 1.03, ribbon, [GIFT, 0, 0, 0]);
     }
 
-    fn elf(&mut self, at: Vec2, face: Vec2, wave: bool) {
-        if !self.c.full {
-            return;
+    /// Un elfo de pie que mira hacia `face`; con `orbit`, patina alrededor de `at`.
+    fn elf(&mut self, at: Vec2, face: Vec2, orbit: f32) {
+        let r = [self.rng.next(), self.rng.next(), self.rng.next()];
+        if self.c.full {
+            let pos = self.p(at, if orbit > 0.0 { 0.11 } else { 0.0 });
+            self.c.elves.push(Elf::new(pos, face.to_angle(), orbit, r));
         }
-        let k = self.rng.range(0.85, 1.1);
-        let coat = JOLLY[(self.rng.next() * 5.99) as usize];
-        let toy = [TOY, 0, 0, 0];
-        let side = face.perp();
-        for s in [-1.0, 1.0] {
-            self.cuboid(at + side * 0.09 * s * k, 0.0, face, Vec2::new(0.10, 0.055) * k, 0.10 * k, magic(WOOD), toy);
-            self.cuboid(at + side * 0.09 * s * k, 0.08, face, Vec2::new(0.05, 0.05) * k, 0.30 * k, magic(Vec3::new(0.55, 0.5, 0.45)), toy);
-        }
-        self.lathe(at, &[(0.25 * k, 0.34 * k), (0.21 * k, 0.5 * k), (0.15 * k, 0.78 * k), (0.05 * k, 0.84 * k)], 10, Vec2::ZERO, magic(coat), toy, false);
-        self.lathe(at, &[(0.262 * k, 0.33 * k), (0.262 * k, 0.39 * k)], 10, Vec2::ZERO, magic(Vec3::splat(0.8)), toy, false);
-        for s in [-1.0f32, 1.0] {
-            let up = wave && s > 0.0;
-            for j in 0..4 {
-                let t = j as f32 / 3.0;
-                let c = at + side * s * (0.17 + 0.14 * t) * k + face * 0.05 * t;
-                let y = (0.72 + if up { 0.34 * t } else { -0.26 * t }) * k;
-                self.ball(c, y, 0.052 * k, magic(if j == 3 { CREAM } else { coat }), toy);
-            }
-        }
-        self.ball(at, 0.96 * k, 0.15 * k, magic(SKIN), toy);
-        self.ball(at + face * 0.145 * k, 0.955 * k, 0.03 * k, magic(SKIN * Vec3::new(1.2, 0.8, 0.8)), toy);
-        let lean = -face * 0.16 + side * self.rng.range(-0.1, 0.1);
-        self.lathe(at, &[(0.165 * k, 1.02 * k), (0.165 * k, 1.07 * k), (0.11 * k, 1.20 * k), (0.05 * k, 1.36 * k), (0.01, 1.46 * k)], 10, lean, magic(coat), toy, false);
-        self.ball(at + lean, 1.48 * k, 0.045 * k, magic(Vec3::splat(0.85)), toy);
     }
 
     fn snowman(&mut self, at: Vec2, face: Vec2) {
@@ -496,24 +474,22 @@ pub fn village(c: &mut Ctx) {
         b.gift(at, if k > 14 { 0.6 } else { 0.0 }, s);
     }
     let crew = [(51.5, -4.0), (52.0, 5.0), (50.3, 4.0), (48.6, -2.5), (44.0, 3.0), (45.0, -7.6), (52.5, -8.0), (53.2, 8.5)];
-    for (k, (x, z)) in crew.into_iter().enumerate() {
+    for (x, z) in crew {
         let at = v(x, z);
-        b.elf(at, (v(58.0, -2.0) - at).normalize(), k % 2 == 0);
+        b.elf(at, (v(58.0, -2.0) - at).normalize(), 0.0);
     }
     for _ in 0..44 {
         let a = b.rng.next() * TAU;
         let r = b.rng.range(10.0, 40.0);
         let at = v(a.cos() * r, a.sin() * r);
-        if at.x < -34.0 {
+        if at.x < -34.0 || at.distance(rink) < 12.5 {
             continue;
         }
         let look = Vec2::from_angle(b.rng.next() * TAU);
-        let wave = b.rng.next() < 0.3;
-        b.elf(at, look, wave);
+        b.elf(at, look, 0.0);
     }
     for k in 0..7 {
-        let a = k as f32 * 0.9 + 0.5;
-        b.elf(rink + v(a.cos(), a.sin()) * (3.0 + k as f32), Vec2::from_angle(a + 1.6), true);
+        b.elf(rink, Vec2::from_angle(k as f32 * 0.9 + 0.5), 3.0 + k as f32);
     }
     for (x, z) in [(30.0, 12.0), (24.0, -15.0), (-6.0, 30.0), (40.0, -13.0)] {
         let at = v(x, z);

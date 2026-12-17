@@ -153,6 +153,7 @@ pub struct TownData {
     pub indices: Vec<u32>,
     pub lights: Vec<Light>,
     pub smoke: Vec<Puff>,
+    pub elves: Vec<super::elves::Elf>,
     pub buildings: u32,
     /// Rejilla BLOCK×BLOCK: altura de lo construido en unidades de 2 m, 0 = libre.
     pub blocked: Vec<u8>,
@@ -324,6 +325,7 @@ struct Ctx<'a> {
     mesh: Mesh,
     lights: Vec<Light>,
     smoke: Vec<Puff>,
+    elves: Vec<super::elves::Elf>,
     chimneys: Vec<Vec3>,
     roofs: Vec<[Vec3; 3]>,
     full: bool,
@@ -874,7 +876,7 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
     let size = size as f32;
     let hf_key = if key.z > crate::terrain::build::MAX_ZOOM { TileKey { z: key.z - 1, x: key.x / 2, y: key.y / 2 } } else { key };
     let hf = HeightField::load(hf_key, proj);
-    let mut c = Ctx { hf: &hf, origin, mesh: Mesh::default(), lights: Vec::new(), smoke: Vec::new(), chimneys: Vec::new(), roofs: Vec::new(), full, spare: 5000, alpine: proj.lat_lon(origin.x, origin.z).0.abs() > 45.0, min_h: f32::MAX, max_h: f32::MIN };
+    let mut c = Ctx { hf: &hf, origin, mesh: Mesh::default(), lights: Vec::new(), smoke: Vec::new(), elves: Vec::new(), chimneys: Vec::new(), roofs: Vec::new(), full, spare: 5000, alpine: proj.lat_lon(origin.x, origin.z).0.abs() > 45.0, min_h: f32::MAX, max_h: f32::MIN };
     let local = |p: &[f32; 2]| Vec2::new((p[0] - 0.5) * size, (p[1] - 0.5) * size);
     let world_seed = |p: Vec2| {
         let (wx, wz) = (((origin.x + p.x as f64) / 6.0).floor() as i64, ((origin.z + p.y as f64) / 6.0).floor() as i64);
@@ -1059,5 +1061,5 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
     }
 
     let (min_h, max_h) = if c.min_h > c.max_h { (0.0, 0.0) } else { (c.min_h, c.max_h) };
-    TownData { key, origin, size, min_h, max_h, verts: c.mesh.verts, indices: c.mesh.idx, lights: c.lights, smoke: c.smoke, buildings, blocked, roads, chimneys: c.chimneys, roofs: Roofs::new(c.roofs, size) }
+    TownData { key, origin, size, min_h, max_h, verts: c.mesh.verts, indices: c.mesh.idx, lights: c.lights, smoke: c.smoke, elves: c.elves, buildings, blocked, roads, chimneys: c.chimneys, roofs: Roofs::new(c.roofs, size) }
 }

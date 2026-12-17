@@ -5,7 +5,7 @@
 Un vuelo de Nochebuena en el trineo de Santa, en primera persona, sobre ciudades
 y montañas reales. Todo está programado: el motor gráfico, los renos, la música y
 las ciudades se generan en el momento, sin motores de juego. La única excepción es la
-figura de Santa de las vistas exteriores, tres imágenes hechas con IA generativa.
+figura de Santa de las vistas exteriores y los elfos, imágenes hechas con IA generativa.
 
 - Arranca en la aldea de Santa en el Polo Norte, con elfos, taller y auroras, y un menú
   para elegir qué hacer y a dónde ir.
@@ -124,5 +124,5 @@ El código se publica con licencia [Apache 2.0](LICENSE).
 - **Luna**: CGI Moon Kit, NASA Scientific Visualization Studio.
 - **Muestras de instrumentos**: VSCO 2 Community Edition, Versilian Studios
   ([detalle](assets/audio/CREDITOS.md)).
-- **Figura de Santa**: imágenes aportadas por el autor, generadas con Gemini.
+- **Figuras de Santa y del elfo**: imágenes aportadas por el autor, generadas con Gemini.
 - **Villancicos**: de dominio público, con arreglos propios.
