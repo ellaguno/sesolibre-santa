@@ -38,8 +38,8 @@ Los ejecutables para Windows, macOS y Linux se compilan en la pestaña **Actions
 
 - **Windows**: descomprimir y abrir `trineo.exe`. SmartScreen puede avisar porque el
   programa no está firmado.
-- **macOS**: abrir el `.dmg` y arrastrar la aplicación a *Aplicaciones*. Mientras no
-  esté notarizada, macOS pide autorizarla en *Ajustes → Privacidad y seguridad*.
+- **macOS**: abrir el `.dmg` y arrastrar la aplicación a *Aplicaciones*. Está firmada
+  y notarizada por Apple.
 - **Linux**: `./trineo`. Necesita controladores Vulkan y ALSA.
 
 Hace falta una tarjeta gráfica con Vulkan, Metal o DirectX 12. Se desarrolló en una
