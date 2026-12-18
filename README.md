@@ -1,166 +1,158 @@
-# Trineo nocturno
+# Night Sleigh
 
-*[English below](#night-sleigh)*
+*[Español](README.es.md)* · Spanish title: *Trineo Nocturno*
 
-Un vuelo de Nochebuena en el trineo de Santa, en primera persona, sobre ciudades
-y montañas reales. Todo está programado: el motor gráfico, los renos, la música y
-las ciudades se generan en el momento, sin motores de juego. La única excepción es la
-figura de Santa de las vistas exteriores, los elfos y el alien, imágenes hechas con IA generativa.
+A first-person Christmas Eve flight in Santa's sleigh over real cities and mountains.
+Everything is programmed: the renderer, the reindeer, the music and the cities are
+generated on the spot, with no game engine. The only exceptions are the figure of Santa
+in the outside views, the elves and the alien, which are images made with generative AI.
 
 | | |
 |---|---|
-| ![La aldea de Santa en el Polo Norte, con el menú](docs/capturas/aldea.jpg) | ![París de noche desde el trineo](docs/capturas/paris.jpg) |
-| ![El trineo y los renos sobre la Luna](docs/capturas/luna.jpg) | ![Santa y los renos sobre los Alpes nevados](docs/capturas/alpes.jpg) |
+| ![Santa's village at the North Pole, with the menu](docs/capturas/aldea-en.jpg) | ![Paris by night from the sleigh](docs/capturas/paris-en.jpg) |
+| ![The sleigh and the reindeer on the Moon](docs/capturas/luna-en.jpg) | ![Santa and the reindeer over the snowy Alps](docs/capturas/alpes.jpg) |
 
-- Arranca en la aldea de Santa en el Polo Norte, con elfos, taller y auroras, y un menú
-  para elegir qué hacer y a dónde ir.
-- Cielo con las estrellas y la luna en su posición real para la fecha y el lugar.
-- Relieve, calles y edificios del mundo entero, a partir de mapas abiertos.
-- Se puede subir al espacio, ver la Tierra completa, llegar a la Luna y posarse entre
-  sus cráteres, todo sin cortes; al volver, la Tierra crece desde un punto azul.
-- En la Luna hay cúpulas verdes muy dispersas que también esperan regalos, y de vez en
-  cuando pasa un ovni: allá, en el camino y sobre algún pueblo.
-- Casas y edificios de ocho estilos, con cortinas, persianas, balcones, escaparates y
-  habitaciones que se ven por dentro.
-- Tráfico, semáforos, luces navideñas y regalos que entran solos
-  por las chimeneas.
-- Piloto automático que reparte, vuela rasante, sube sobre las nubes, aterriza y viaja
-  al siguiente pueblo; o vuelo manual.
-- Tablero de nogal y latón en el trineo: brújula grande, velocímetro, altímetros,
-  contador de regalos, letreros de foquitos y una palanca de velocidad.
-- Nieve solo donde la hay en esa época: depende del clima medio del mes y la altitud.
-- Seis villancicos tocados por un sintetizador propio.
+- It starts at Santa's village at the North Pole, with elves, a workshop and auroras, and
+  a menu to choose what to do and where to go.
+- A sky with the stars and the Moon in their real position for the date and place.
+- Terrain, streets and buildings of the whole world, from open maps.
+- You can climb into space, see the whole Earth, reach the Moon and land among its
+  craters, all without cuts; on the way back, the Earth grows from a blue dot.
+- On the Moon there are widely scattered green domes that are also waiting for presents,
+  and now and then a UFO goes by: there, on the way and over some town.
+- Houses and buildings in eight styles, with curtains, blinds, balconies, shop windows
+  and rooms you can see into.
+- Traffic, traffic lights, Christmas lights and presents that drop down the chimneys by
+  themselves.
+- An autopilot that delivers, flies low, climbs above the clouds, lands and travels to
+  the next town; or manual flight.
+- A walnut and brass dashboard in the sleigh: a large compass, speedometer, altimeters,
+  present counter, light-bulb signs and a speed lever.
+- Snow only where there is some at that time of year: it depends on the month's average
+  climate and the altitude.
+- Six carols played by the game's own synthesizer.
 
-## Descargar
+## Download
 
-Los ejecutables para Windows, macOS y Linux se compilan en la pestaña **Actions**
-(flujo *Ejecutables*) y, cuando hay una versión publicada, están en **Releases**.
+The builds for Windows, macOS and Linux are under **Releases**; they are compiled in the
+**Actions** tab (workflow *Ejecutables*).
 
-- **Windows**: descomprimir y abrir `trineo.exe`. SmartScreen puede avisar porque el
-  programa no está firmado.
-- **macOS**: abrir el `.dmg` y arrastrar la aplicación a *Aplicaciones*. Mientras no
-  esté notarizada, macOS pide autorizarla en *Ajustes → Privacidad y seguridad*.
-- **Linux**: `./trineo`. Necesita controladores Vulkan y ALSA.
+- **Windows**: unzip and open `trineo.exe`. SmartScreen may warn you because the program
+  is not signed.
+- **macOS**: open the `.dmg` and drag the app to *Applications*. It is signed and
+  notarized by Apple.
+- **Linux**: `./trineo`. It needs Vulkan drivers and ALSA.
 
-Hace falta una tarjeta gráfica con Vulkan, Metal o DirectX 12. Se desarrolló en una
-Quadro P1000 de 4 GB. La primera vez en cada zona se bajan los mapas; luego quedan
-guardados. Sin internet funciona con relieve inventado y sin poblaciones.
+You need a graphics card with Vulkan, Metal or DirectX 12. It was developed on a 4 GB
+Quadro P1000. The first time in each area the maps are downloaded; after that they stay
+saved. Without internet it works with made-up terrain and no towns.
 
-## Teclas
+## Controls
 
-| Mouse | Acción |
+| Mouse | Action |
 |---|---|
-| arrastrar con el botón izquierdo | dirigir: a los lados gira, arriba sube, abajo baja |
-| `C` | el mouse dirige sin apretar botones, desde el centro de la ventana |
-| rueda | acelerar / frenar |
-| botón derecho | mirar alrededor |
-| botón central | cambiar de vista |
+| drag with the left button | steer: sideways turns, up climbs, down descends |
+| `C` | the mouse steers without pressing buttons, from the center of the window |
+| wheel | speed up / slow down |
+| right button | look around |
+| middle button | change view |
 
-Casi todo se maneja también con clics en el tablero del trineo: el letrero del lugar o
-la brújula abren los destinos, el letrero de la derecha pasa a la siguiente rutina, los
-foquitos prenden y apagan el piloto y la música, el velocímetro fija la velocidad, y
-hay botones de ayuda, vista, pantalla completa y aterrizar.
+Almost everything can also be done by clicking the sleigh's dashboard: the place sign or
+the compass open the destinations, the sign on the right moves to the next routine, the
+light bulbs switch the autopilot and the music on and off, the speedometer sets the
+speed, and there are buttons for help, view, full screen and landing.
 
-| Tecla | Acción |
+| Key | Action |
 |---|---|
-| `P` | piloto automático sí / no |
-| `N` | siguiente rutina del piloto |
-| `M` | destinos: pueblos cercanos y ciudades del mundo (flechas y `Enter`, o clic) |
-| `B` | música sí / no |
-| `A` `D` o `←` `→` | girar |
-| `W` `S` o `↑` `↓` | picar / subir |
-| `R` `F` | acelerar / frenar: cuanto más alto, más corre, casi sin límite |
-| `L` | aterrizar aquí mismo; en tierra, despegar |
-| `Shift` | turbo |
-| `V` | cambiar de vista (el tablero solo se lee desde el asiento) |
-| `H` | ayuda y datos en pantalla |
-| `F11` | pantalla completa (también al maximizar la ventana) |
-| `Esc` | menú: continuar, destinos, viaje a la Luna, idioma, música, salir |
+| `P` | autopilot on / off |
+| `N` | next autopilot routine |
+| `M` | destinations: nearby towns and cities of the world (arrows and `Enter`, or click) |
+| `B` | music on / off |
+| `A` `D` or `←` `→` | turn |
+| `W` `S` or `↑` `↓` | dive / climb |
+| `R` `F` | speed up / slow down: the higher you are, the faster it goes, almost without limit |
+| `L` | land right here; on the ground, take off |
+| `Shift` | boost |
+| `V` | change view (the dashboard can only be read from the seat) |
+| `H` | help and data on screen |
+| `F11` | full screen (also when you maximize the window) |
+| `Esc` | menu: continue, destinations, trip to the Moon, language, music, quit |
 
-La palanca a la derecha del tablero se arrastra con el mouse: arriba corre más, abajo
-frena, y hasta el fondo («Alto») el trineo se posa. En tierra, subirla lo hace despegar.
+The lever to the right of the dashboard is dragged with the mouse: up goes faster, down
+slows, and all the way down ("Stop") the sleigh lands. On the ground, raising it
+takes off.
 
-También se juega con un control de Xbox, PlayStation o genérico; se puede conectar en
-cualquier momento. La vibración se enciende en el menú; viene apagada porque hay controles que se
-desconectan con ella.
+You can also play with an Xbox, PlayStation or generic controller; it can be plugged in
+at any time. Vibration is switched on in the menu; it is off by default because some
+controllers disconnect with it.
 
-| Control (Xbox / PlayStation) | Acción |
+| Controller (Xbox / PlayStation) | Action |
 |---|---|
-| palanca izquierda | girar, subir (jalar) y bajar (empujar); se invierte en el menú |
-| palanca derecha | mirar alrededor |
-| gatillo derecho / izquierdo | acelerar / frenar |
-| `A` / cruz | aterrizar o despegar; aceptar en los menús |
-| `B` / círculo | regresar en los menús |
-| `X` / cuadrado | piloto automático sí / no |
-| `Y` / triángulo | cambiar de vista |
-| `LB` / `L1` | turbo |
-| `RB` / `R1` | siguiente rutina del piloto |
-| cruceta | recorrer menús; en vuelo, arriba destinos y abajo música |
-| `Start` / `Options` | menú principal |
-| `Select` / `Create` | ayuda y datos en pantalla |
+| left stick | turn, climb (pull) and descend (push); can be inverted in the menu |
+| right stick | look around |
+| right / left trigger | speed up / slow down |
+| `A` / cross | land or take off; accept in the menus |
+| `B` / circle | go back in the menus |
+| `X` / square | autopilot on / off |
+| `Y` / triangle | change view |
+| `LB` / `L1` | boost |
+| `RB` / `R1` | next autopilot routine |
+| D-pad | move through menus; in flight, up for destinations and down for music |
+| `Start` / `Options` | main menu |
+| `Select` / `Create` | help and data on screen |
 
-Se puede tocar el suelo o un tejado a cualquier velocidad: el trineo se posa ahí. Si choca
-contra un edificio se detiene y baja a la calle. Para despegar basta `L` o `S`.
+You can touch the ground or a roof at any speed: the sleigh lands there. If it hits a
+building it stops and drops to the street. To take off, press `L` or `S`.
 
-Para ir a la Luna, elija *Viaje a la Luna* en el menú o apúntele y acelere con `R`. Para
-volver, elija *Viaje a la Tierra*, suba desde ella o elija un destino.
+To go to the Moon, choose *Fly to the Moon* in the menu, or point at it and speed up with
+`R`. To come back, choose the trip to Earth in the menu, climb away from the Moon or pick
+a destination.
 
-Los textos salen en español o en inglés según el idioma del sistema; se cambia en el menú
-o con `--lang es` / `--lang en`.
+The text is in Spanish or English depending on the system language; change it in the
+menu or with `--lang es` / `--lang en`.
 
-## Opciones
+## Options
 
-`trineo --help` las lista todas. Algunas:
+`trineo --help` lists them all (in Spanish). Some of them:
 
 ```bash
-trineo --goto Praga      # también polo y luna
+trineo --goto Praga      # also polo (the Pole) and luna (the Moon)
 trineo --utc 2026-12-24T23:00 --lat 19.43 --lon -99.13
-trineo --quality baja
-trineo --video vuelo.mp4 --seconds 60 --size 1920x1080   # necesita ffmpeg
+trineo --quality baja    # low quality
+trineo --video vuelo.mp4 --seconds 60 --size 1920x1080   # needs ffmpeg
 ```
 
-Los videos salen sin letrero; al publicarlos, acredite el mapa
-(«© colaboradores de OpenStreetMap») o añada `--hud`, que lo muestra.
+Videos come out without on-screen text; when you publish them, credit the map
+("© OpenStreetMap contributors") or add `--hud`, which shows it.
 
-## Night Sleigh
+## Building
 
-A first-person Christmas Eve flight in Santa's sleigh over real cities and mountains, with
-its own renderer. It starts at Santa's village at the North Pole; from the menu you can start
-delivering, pick a destination or fly to the Moon. The game follows your system language
-(`--lang en` forces English). Keys: arrows or `WASD` fly, `R`/`F` speed, `L` land or take off,
-`P` autopilot, `M` destinations, `V` view, `H` help, `F11` full screen, `Esc` menu. Xbox, PlayStation
-and generic controllers work too. Builds for
-Windows, macOS and Linux are under **Releases**.
-
-![Paris by night from the sleigh](docs/capturas/paris.jpg)
-
-## Compilar
-
-Con [Rust](https://rustup.rs) estable; en Linux, además, `libasound2-dev`, `libudev-dev`
-y `pkg-config`.
+With stable [Rust](https://rustup.rs); on Linux you also need `libasound2-dev`,
+`libudev-dev` and `pkg-config`.
 
 ```bash
 cargo run --release
 ```
 
-## Créditos y licencias
+## Credits and licenses
 
-El código se publica con licencia [Apache 2.0](LICENSE).
+The code is released under the [Apache 2.0](LICENSE) license.
 
-- **Idea, dirección y pruebas**: [Eduardo Llaguno](https://www.linkedin.com/in/eduardollaguno/),
-  para [SesoLibre](https://SesoLibre.com) e [Iurefficient](https://Iurefficient.com).
-- **Programación**: Claude, de Anthropic.
-- **Mapas**: © colaboradores de [OpenStreetMap](https://www.openstreetmap.org/copyright)
-  (ODbL), servidos por [OpenFreeMap](https://openfreemap.org) con el esquema
-  © [OpenMapTiles](https://openmaptiles.org).
-- **Relieve**: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) en AWS;
-  [fuentes y atribución](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
-- **Clima**: NCEP/NCAR Reanalysis 1, medias 1991–2020, NOAA Physical Sciences Laboratory.
-- **Estrellas**: Yale Bright Star Catalog, 5.ª edición.
-- **Luna**: CGI Moon Kit, NASA Scientific Visualization Studio.
-- **Muestras de instrumentos**: VSCO 2 Community Edition, Versilian Studios
-  ([detalle](assets/audio/CREDITOS.md)).
-- **Tipografía**: [Fontdiner Swanky](https://fonts.google.com/specimen/Fontdiner+Swanky), Font
-  Diner, Apache 2.0 ([licencia](assets/FontdinerSwanky-LICENCIA.txt)).
-- **Figuras de Santa, los elfos y el alien**: imágenes aportadas por el autor, generadas con Gemini.
-- **Villancicos**: de dominio público, con arreglos propios.
+- **Idea, direction and testing**: [Eduardo Llaguno](https://www.linkedin.com/in/eduardollaguno/),
+  for [SesoLibre](https://SesoLibre.com) and [Iurefficient](https://Iurefficient.com).
+- **Programming**: Claude, by Anthropic.
+- **Maps**: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors
+  (ODbL), served by [OpenFreeMap](https://openfreemap.org) with the
+  © [OpenMapTiles](https://openmaptiles.org) schema.
+- **Terrain**: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) on AWS;
+  [sources and attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+- **Climate**: NCEP/NCAR Reanalysis 1, 1991–2020 means, NOAA Physical Sciences Laboratory.
+- **Stars**: Yale Bright Star Catalog, 5th edition.
+- **Moon**: CGI Moon Kit, NASA Scientific Visualization Studio.
+- **Instrument samples**: VSCO 2 Community Edition, Versilian Studios
+  ([details](assets/audio/CREDITOS.md)).
+- **Typeface**: [Fontdiner Swanky](https://fonts.google.com/specimen/Fontdiner+Swanky), Font
+  Diner, Apache 2.0 ([license](assets/FontdinerSwanky-LICENCIA.txt)).
+- **Figures of Santa, the elves and the alien**: images provided by the author, generated
+  with Gemini.
+- **Carols**: in the public domain, with arrangements made for this game.
