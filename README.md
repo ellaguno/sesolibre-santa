@@ -37,8 +37,9 @@ in the outside views, the elves and the alien, which are images made with genera
 The builds for Windows, macOS and Linux are under **Releases**; they are compiled in the
 **Actions** tab (workflow *Ejecutables*).
 
-- **Windows**: unzip and open `trineo.exe`. SmartScreen may warn you because the program
-  is not signed.
+- **Windows**: install it from the
+  [Microsoft Store](https://apps.microsoft.com/detail/9N5298KRQP6J), or unzip the release
+  and open `trineo.exe` (SmartScreen may warn you because that copy is not signed).
 - **macOS**: open the `.dmg` and drag the app to *Applications*. It is signed and
   notarized by Apple.
 - **Linux**: `./trineo`. It needs Vulkan drivers and ALSA.

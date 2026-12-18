@@ -36,8 +36,10 @@ figura de Santa de las vistas exteriores, los elfos y el alien, imágenes hechas
 Los ejecutables para Windows, macOS y Linux se compilan en la pestaña **Actions**
 (flujo *Ejecutables*) y, cuando hay una versión publicada, están en **Releases**.
 
-- **Windows**: descomprimir y abrir `trineo.exe`. SmartScreen puede avisar porque el
-  programa no está firmado.
+- **Windows**: instalarlo desde la
+  [Microsoft Store](https://apps.microsoft.com/detail/9N5298KRQP6J), o descomprimir la
+  versión de Releases y abrir `trineo.exe` (SmartScreen puede avisar porque esa copia no
+  está firmada).
 - **macOS**: abrir el `.dmg` y arrastrar la aplicación a *Aplicaciones*. Está firmada
   y notarizada por Apple.
 - **Linux**: `./trineo`. Necesita controladores Vulkan y ALSA.
