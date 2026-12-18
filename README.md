@@ -7,6 +7,11 @@ y montañas reales. Todo está programado: el motor gráfico, los renos, la mús
 las ciudades se generan en el momento, sin motores de juego. La única excepción es la
 figura de Santa de las vistas exteriores, los elfos y el alien, imágenes hechas con IA generativa.
 
+| | |
+|---|---|
+| ![La aldea de Santa en el Polo Norte, con el menú](docs/capturas/aldea.jpg) | ![París de noche desde el trineo](docs/capturas/paris.jpg) |
+| ![El trineo y los renos sobre la Luna](docs/capturas/luna.jpg) | ![Santa y los renos sobre los Alpes nevados](docs/capturas/alpes.jpg) |
+
 - Arranca en la aldea de Santa en el Polo Norte, con elfos, taller y auroras, y un menú
   para elegir qué hacer y a dónde ir.
 - Cielo con las estrellas y la luna en su posición real para la fecha y el lugar.
@@ -126,6 +131,8 @@ delivering, pick a destination or fly to the Moon. The game follows your system 
 `P` autopilot, `M` destinations, `V` view, `H` help, `F11` full screen, `Esc` menu. Xbox, PlayStation
 and generic controllers work too. Builds for
 Windows, macOS and Linux are under **Releases**.
+
+![Paris by night from the sleigh](docs/capturas/paris.jpg)
 
 ## Compilar
 
