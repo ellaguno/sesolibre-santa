@@ -16,16 +16,26 @@ const CARDS: [(&str, &str, &str); 3] = [
     ("Iurefficient", "Iurefficient.com", "https://Iurefficient.com"),
 ];
 
-/// Tarjetas y, al final, «Volver».
-pub const ITEMS: usize = CARDS.len() + 1;
+/// Invitación a donar, bajo la tarjeta del autor: (dirección que se muestra, enlace).
+const COFFEE: (&str, &str) = ("buymeacoffee.com/ellaguno", "https://buymeacoffee.com/ellaguno");
+
+/// Tarjetas, la invitación y, al final, «Volver».
+pub const ITEMS: usize = CARDS.len() + 2;
 
 /// Enlace de una opción; `None` es volver.
 pub fn link(i: usize) -> Option<&'static str> {
-    CARDS.get(i).map(|c| c.2)
+    if i == CARDS.len() { Some(COFFEE.1) } else { CARDS.get(i).map(|c| c.2) }
+}
+
+fn invite() -> &'static str {
+    t("¿Te gustó? Invítame un café", "Enjoyed it? Buy me a coffee")
 }
 
 /// Medidas en unidades de la pantalla de créditos.
-const SIZE: (f32, f32) = (456.0, 276.0);
+const SIZE: (f32, f32) = (456.0, 295.0);
+/// Alto de la invitación a donar, y donde empiezan los renglones.
+const COFFEE_H: f32 = 17.0;
+const THANKS: f32 = 145.0;
 const CARD: (f32, f32) = (142.0, 98.0);
 /// Lado de los puntos de la letra en nombres, renglones y pies de tarjeta.
 const NAME: f32 = 1.1;
@@ -60,6 +70,8 @@ fn grid(w: f32, h: f32) -> (f32, f32, f32) {
 fn cell(i: usize) -> [f32; 4] {
     if i < CARDS.len() {
         [10.0 + i as f32 * (CARD.0 + 5.0), 22.0, CARD.0, CARD.1]
+    } else if i == CARDS.len() {
+        [10.0, 22.0 + CARD.1 + 2.0, CARD.0, COFFEE_H]
     } else {
         [SIZE.0 - 70.0, SIZE.1 - 19.0, 60.0, 14.0]
     }
@@ -94,8 +106,17 @@ pub fn draw(hud: &mut Hud, w: f32, h: f32, sel: usize, keys: &str) {
         dots(hud, y + 81.0, SMALL, hud::DIM, under);
         dots(hud, y + 90.0, SMALL, hud::GOLD, shown);
     }
+    {
+        let [x, y, cw, ch] = cell(CARDS.len());
+        let on = sel == CARDS.len();
+        hud.rect(x0 + x * s, y0 + y * s, cw * s, ch * s, if on { [1.0, 0.72, 0.22, 0.30] } else { [1.0, 0.72, 0.22, 0.08] });
+        let cx = x + cw * 0.5;
+        let dots = |hud: &mut Hud, y: f32, color, text: &str| pixel::text(hud, x0 + cx * s - pixel::width(text, SMALL * s) * 0.5, y0 + y * s, SMALL * s, color, text);
+        dots(hud, y + 2.5, if on { hud::GOLD } else { hud::WHITE }, invite());
+        dots(hud, y + 10.0, hud::GOLD, COFFEE.0);
+    }
     for (i, (what, who)) in thanks().iter().enumerate() {
-        let y = y0 + (126.0 + i as f32 * 9.6) * s;
+        let y = y0 + (THANKS + i as f32 * 9.6) * s;
         let k = LINE * s;
         pixel::text(hud, x0 + 168.0 * s - pixel::width(what, k), y, k, hud::DIM, what);
         pixel::text(hud, x0 + 178.0 * s, y, k, hud::WHITE, who);
@@ -143,6 +164,8 @@ mod tests {
                     fits(what, LINE, 160.0);
                     fits(who, LINE, SIZE.0 - 182.0);
                 }
+                fits(invite(), SMALL, CARD.0);
+                fits(COFFEE.0, SMALL, CARD.0);
                 for (name, shown, _) in CARDS {
                     fits(name, NAME, CARD.0);
                     fits(shown, SMALL, CARD.0);
