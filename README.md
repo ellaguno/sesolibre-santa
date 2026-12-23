@@ -135,6 +135,10 @@ With stable [Rust](https://rustup.rs); on Linux you also need `libasound2-dev`,
 cargo run --release
 ```
 
+## Support this project
+
+☕ If you find this project useful, you can support it: [buy me a coffee](https://buymeacoffee.com/ellaguno).
+
 ## Credits and licenses
 
 The code is released under the [Apache 2.0](LICENSE) license.

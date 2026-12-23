@@ -133,6 +133,10 @@ y `pkg-config`.
 cargo run --release
 ```
 
+## Apoya este proyecto
+
+☕ Si este proyecto te sirve, puedes apoyarlo: [cómprame un café](https://buymeacoffee.com/ellaguno).
+
 ## Créditos y licencias
 
 El código se publica con licencia [Apache 2.0](LICENSE).
