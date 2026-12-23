@@ -32,7 +32,7 @@ jobs:
           rustup default stable
           for t in aarch64-apple-darwin x86_64-apple-darwin; do
             rustup target add "$t"
-            cargo build --release --locked --target "$t"
+            cargo build --release --locked --features mac-app-store --target "$t"
           done
           lipo -create -output trineo target/*-apple-darwin/release/trineo
           echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"

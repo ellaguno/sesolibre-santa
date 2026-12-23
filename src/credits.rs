@@ -19,12 +19,15 @@ const CARDS: [(&str, &str, &str); 3] = [
 /// Invitación a donar, bajo la tarjeta del autor: (dirección que se muestra, enlace).
 const COFFEE: (&str, &str) = ("buymeacoffee.com/ellaguno", "https://buymeacoffee.com/ellaguno");
 
+/// La Mac App Store no admite enlaces para donar: ahí no sale la invitación.
+const DONATE: bool = !cfg!(feature = "mac-app-store");
+
 /// Tarjetas, la invitación y, al final, «Volver».
-pub const ITEMS: usize = CARDS.len() + 2;
+pub const ITEMS: usize = CARDS.len() + DONATE as usize + 1;
 
 /// Enlace de una opción; `None` es volver.
 pub fn link(i: usize) -> Option<&'static str> {
-    if i == CARDS.len() { Some(COFFEE.1) } else { CARDS.get(i).map(|c| c.2) }
+    if DONATE && i == CARDS.len() { Some(COFFEE.1) } else { CARDS.get(i).map(|c| c.2) }
 }
 
 fn invite() -> &'static str {
@@ -32,10 +35,11 @@ fn invite() -> &'static str {
 }
 
 /// Medidas en unidades de la pantalla de créditos.
-const SIZE: (f32, f32) = (456.0, 295.0);
-/// Alto de la invitación a donar, y donde empiezan los renglones.
+const SIZE: (f32, f32) = (456.0, 276.0 + COFFEE_ROOM);
+/// Alto de la invitación a donar, el lugar que ocupa y donde empiezan los renglones.
 const COFFEE_H: f32 = 17.0;
-const THANKS: f32 = 145.0;
+const COFFEE_ROOM: f32 = if DONATE { COFFEE_H + 2.0 } else { 0.0 };
+const THANKS: f32 = 126.0 + COFFEE_ROOM;
 const CARD: (f32, f32) = (142.0, 98.0);
 /// Lado de los puntos de la letra en nombres, renglones y pies de tarjeta.
 const NAME: f32 = 1.1;
@@ -70,7 +74,7 @@ fn grid(w: f32, h: f32) -> (f32, f32, f32) {
 fn cell(i: usize) -> [f32; 4] {
     if i < CARDS.len() {
         [10.0 + i as f32 * (CARD.0 + 5.0), 22.0, CARD.0, CARD.1]
-    } else if i == CARDS.len() {
+    } else if DONATE && i == CARDS.len() {
         [10.0, 22.0 + CARD.1 + 2.0, CARD.0, COFFEE_H]
     } else {
         [SIZE.0 - 70.0, SIZE.1 - 19.0, 60.0, 14.0]
@@ -106,7 +110,7 @@ pub fn draw(hud: &mut Hud, w: f32, h: f32, sel: usize, keys: &str) {
         dots(hud, y + 81.0, SMALL, hud::DIM, under);
         dots(hud, y + 90.0, SMALL, hud::GOLD, shown);
     }
-    {
+    if DONATE {
         let [x, y, cw, ch] = cell(CARDS.len());
         let on = sel == CARDS.len();
         hud.rect(x0 + x * s, y0 + y * s, cw * s, ch * s, if on { [1.0, 0.72, 0.22, 0.30] } else { [1.0, 0.72, 0.22, 0.08] });
