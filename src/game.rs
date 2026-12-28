@@ -321,7 +321,10 @@ impl Game {
     }
 
     fn swap_team(&mut self) {
-        self.animal = if self.animal == Animal::Horse { Animal::Reindeer } else { Animal::Horse };
+        self.animal = match self.animal {
+            Animal::Reindeer => Animal::Horse,
+            Animal::Horse => Animal::Reindeer,
+        };
     }
 
     /// Acción de un guion de captura, como si se oprimiera la tecla.
@@ -418,7 +421,11 @@ impl Game {
             Choice::Home => t("Volver al Polo Norte", "Back to the North Pole").into(),
             Choice::Language => t("Idioma: español", "Language: English").into(),
             Choice::Music => format!("{}: {}", t("Música", "Music"), if lang::english() && !self.music { "off" } else { on(self.music) }),
-            Choice::Team => if self.animal == Animal::Horse { t("Tiro: caballos", "Team: horses") } else { t("Tiro: renos", "Team: reindeer") }.into(),
+            Choice::Team => match self.animal {
+                Animal::Reindeer => t("Tiro: renos", "Team: reindeer"),
+                Animal::Horse => t("Tiro: caballos", "Team: horses"),
+            }
+            .into(),
             Choice::Invert => if self.invert { t("Palanca: empujar sube", "Stick: push to climb") } else { t("Palanca: empujar baja", "Stick: push to dive") }.into(),
             Choice::Rumble => format!("{}: {}", t("Vibración", "Rumble"), if lang::english() && !self.rumble { "off" } else { on(self.rumble) }),
             Choice::Screen => t("Pantalla completa", "Full screen").into(),

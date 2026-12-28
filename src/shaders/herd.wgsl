@@ -1,11 +1,11 @@
-// Caballos: malla con textura, normales en el espacio del modelo y tiras de
+// Animales con textura: malla con textura, normales en el espacio del modelo y tiras de
 // pelo recortadas por su opacidad.
 @group(2) @binding(0) var coat_tex: texture_2d<f32>;
 @group(2) @binding(1) var normal_tex: texture_2d<f32>; // a = brillo
 @group(2) @binding(2) var hair_tex: texture_2d<f32>;
 @group(2) @binding(3) var coat_samp: sampler;
 
-// Igual que `CUT` en horse.rs.
+// Igual que `CUT` en herd.rs.
 const CUT: f32 = 0.42;
 
 struct VsOut {

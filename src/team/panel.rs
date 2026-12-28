@@ -209,7 +209,7 @@ fn slab(verts: &mut Vec<SkinVertex>, idx: &mut Vec<u32>, c: Vec2, half: Vec2, w0
 
 /// Partes de madera y metal.
 pub fn build() -> (Vec<SkinVertex>, Vec<u32>) {
-    let mat = |r, g, b, gloss| Material { color: Vec3::new(r, g, b), gloss, emissive: 0.0, fur: 0.0 };
+    let mat = |r, g, b, gloss| Material { color: Vec3::new(r, g, b), gloss, emissive: 0.0 };
     let wood = mat(0.09, 0.035, 0.014, 0.35);
     let brass = mat(0.62, 0.40, 0.11, 1.0);
     let copper = mat(0.55, 0.20, 0.09, 0.9);
@@ -307,7 +307,7 @@ pub fn build() -> (Vec<SkinVertex>, Vec<u32>) {
 
 /// La palanca en su posición, en el espacio del trineo: triángulos sueltos.
 pub fn lever_mesh(f: f32) -> Vec<SkinVertex> {
-    let mat = |r, g, b, gloss, emissive| Material { color: Vec3::new(r, g, b), gloss, emissive, fur: 0.0 };
+    let mat = |r, g, b, gloss, emissive| Material { color: Vec3::new(r, g, b), gloss, emissive };
     let (brass, red) = (mat(0.62, 0.40, 0.11, 1.0, 0.02), mat(0.50, 0.02, 0.012, 1.0, 0.10));
     let y = (f.clamp(0.0, 1.0) * 2.0 - 1.0) * THROW;
     let tip = at(Vec2::new(KNOB.0, LEVER.y + y), KNOB.1);

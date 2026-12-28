@@ -239,7 +239,7 @@ produce siempre el mismo resultado):
   --seconds N             duración; alternativa a --frames
   --capture DIR           en vez de un video, cuadros PNG sueltos y audio.wav
   --frames N --fps N --size ANCHOxALTO --cloud-steps N
-  --fur N                 multiplica las capas de pelo de los renos (2 en video)
+  --fur N                 detalle de los animales: 0.5 mínimo, 0.9 medio, 1 completo
   --guion S:ACCION,...    acciones en ciertos segundos: arriba, abajo, enter, esc, destinos,
                           aterrizar, piloto, manual, rutina, vista, tiro, creditos, luna (o de
                           regreso), ovni, palanca=0..1, soltar

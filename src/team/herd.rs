@@ -1,24 +1,21 @@
-//! Caballo: mallas con textura hechas fuera del juego (ver `arte/caballo`), en
-//! versión normal y mínima, con el mismo esqueleto del reno más dos huesos de cola.
+//! Animales con malla y texturas hechas fuera del juego, en versión normal y
+//! mínima, con un mismo esqueleto: el del galope más dos huesos de cola.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3};
 use std::sync::mpsc::{channel, Receiver};
 use wgpu::util::DeviceExt;
 
-use super::{reindeer::{self, Gait}, sdf::{ball, tube, Material, SkinVertex}, BONES};
+use super::{gait::{self, Gait}, sdf::{ball, tube, Material, SkinVertex}, BONES};
 use crate::renderer::{bind, l_samp, l_tex, layout, tex_view, texture, upload, TexSpec};
 
+const SPINE2: usize = 2;
 const NECK1: usize = 3;
 const TAIL: usize = 8;
 const FRONT: [usize; 2] = [9, 13];
 const HIND: [usize; 2] = [17, 21];
 const TAIL2: usize = 25;
 const TAIL3: usize = 26;
-
-/// Puntos de enganche, en la pose de reposo y con su hueso.
-pub const HITCH: (usize, Vec3) = (2, Vec3::new(0.0, 1.50, -0.165));
-pub const COLLAR_TOP: (usize, Vec3) = (NECK1, Vec3::new(0.0, 1.56, -0.27));
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -56,13 +53,50 @@ struct Files {
     maps: [&'static [u8]; 3],
 }
 
-const FULL: Files = Files {
-    mesh: include_bytes!("../../assets/caballo.bin"),
-    maps: [include_bytes!("../../assets/caballo_color.png"), include_bytes!("../../assets/caballo_normal.png"), include_bytes!("../../assets/caballo_pelo.png")],
+macro_rules! files {
+    ($name:literal) => {
+        Files {
+            mesh: include_bytes!(concat!("../../assets/", $name, ".bin")),
+            maps: [
+                include_bytes!(concat!("../../assets/", $name, "_color.png")),
+                include_bytes!(concat!("../../assets/", $name, "_normal.png")),
+                include_bytes!(concat!("../../assets/", $name, "_pelo.png")),
+            ],
+        }
+    };
+}
+
+/// Lo que distingue a un animal de otro.
+pub struct Species {
+    name: &'static str,
+    full: Files,
+    mini: Files,
+    /// Puntos de enganche, en la pose de reposo y con su hueso.
+    pub hitch: (usize, Vec3),
+    pub collar_top: (usize, Vec3),
+    /// Alcance extra de las patas delanteras y traseras sobre el galope común.
+    reach: [f32; 2],
+    /// Cuánto levanta y mece la cola.
+    tail: f32,
+}
+
+pub static HORSE: Species = Species {
+    name: "caballo",
+    full: files!("caballo"),
+    mini: files!("caballo_mini"),
+    hitch: (SPINE2, Vec3::new(0.0, 1.50, -0.165)),
+    collar_top: (NECK1, Vec3::new(0.0, 1.56, -0.27)),
+    reach: [0.30, 0.16],
+    tail: 1.0,
 };
-const MINI: Files = Files {
-    mesh: include_bytes!("../../assets/caballo_mini.bin"),
-    maps: [include_bytes!("../../assets/caballo_mini_color.png"), include_bytes!("../../assets/caballo_mini_normal.png"), include_bytes!("../../assets/caballo_mini_pelo.png")],
+pub static REINDEER: Species = Species {
+    name: "reno",
+    full: files!("reno"),
+    mini: files!("reno_mini"),
+    hitch: (SPINE2, Vec3::new(0.0, 1.35, 0.075)),
+    collar_top: (NECK1, Vec3::new(0.0, 1.41, -0.13)),
+    reach: [0.22, 0.12],
+    tail: 0.4,
 };
 
 /// Lee el archivo por partes, en orden.
@@ -76,7 +110,7 @@ impl Cursor {
     }
 }
 
-/// Opacidad a partir de la cual el pelo se dibuja; igual en `horse.wgsl`.
+/// Opacidad a partir de la cual el pelo se dibuja; igual en `herd.wgsl`.
 const CUT: f32 = 0.42;
 
 /// Imagen cuadrada en RGBA y sus reducciones. Con `hair` el color se promedia
@@ -129,9 +163,9 @@ fn mips(png: &[u8], srgb: bool, hair: bool) -> anyhow::Result<(u32, Vec<Vec<u8>>
 
 fn load(f: &Files) -> anyhow::Result<Data> {
     let mut c = Cursor(f.mesh);
-    anyhow::ensure!(c.take::<u8>(4) == b"ANI1", "malla del caballo dañada");
+    anyhow::ensure!(c.take::<u8>(4) == b"ANI1", "malla dañada");
     let n = c.take::<u32>(6);
-    anyhow::ensure!(n[0] as usize == BONES, "esqueleto del caballo inesperado");
+    anyhow::ensure!(n[0] as usize == BONES, "esqueleto inesperado");
     let mut bind = [(None, Vec3::ZERO); BONES];
     for b in &mut bind {
         let parent = c.take::<i32>(1)[0];
@@ -149,8 +183,8 @@ fn load(f: &Files) -> anyhow::Result<Data> {
 /// Collar y cincha de cuero rojo con cascabeles, pegados a la piel.
 fn harness(rings: &[Vec<Anchor>; 2]) -> (Vec<SkinVertex>, Vec<u32>) {
     const SIDES: usize = 6;
-    let leather = Material { color: Vec3::new(0.42, 0.03, 0.025), gloss: 0.35, emissive: 0.0, fur: 0.0 };
-    let gold = Material { color: Vec3::new(0.62, 0.42, 0.10), gloss: 0.9, emissive: 0.0, fur: 0.0 };
+    let leather = Material { color: Vec3::new(0.42, 0.03, 0.025), gloss: 0.35, emissive: 0.0 };
+    let gold = Material { color: Vec3::new(0.62, 0.42, 0.10), gloss: 0.9, emissive: 0.0 };
     let (mut verts, mut idx) = (Vec::new(), Vec::new());
     for (ring, radius, bell, every) in [(&rings[0], 0.030, 0.030, 2), (&rings[1], 0.022, 0.022, 3)] {
         let path: Vec<Vec3> = ring.iter().map(|a| a.pos).collect();
@@ -171,7 +205,7 @@ fn harness(rings: &[Vec<Anchor>; 2]) -> (Vec<SkinVertex>, Vec<u32>) {
     // Correa sobre el lomo, del collar a la cincha.
     let top = |ring: &[Anchor]| ring.iter().max_by(|a, b| a.pos.y.total_cmp(&b.pos.y)).map_or(Vec3::ZERO, |a| a.pos);
     let (a, b) = (top(&rings[0]), top(&rings[1]));
-    tube(&mut verts, &mut idx, &[a, a.lerp(b, 0.5) + Vec3::Y * 0.012, b], &[0.018], SIDES, false, HITCH.0 as u8, &leather);
+    tube(&mut verts, &mut idx, &[a, a.lerp(b, 0.5) + Vec3::Y * 0.012, b], &[0.018], SIDES, false, SPINE2 as u8, &leather);
     (verts, idx)
 }
 
@@ -188,6 +222,7 @@ struct Mesh {
 }
 
 pub struct Herd {
+    pub species: &'static Species,
     pub layout: wgpu::BindGroupLayout,
     samp: wgpu::Sampler,
     skeleton: Option<[(Option<usize>, Vec3); BONES]>,
@@ -198,9 +233,10 @@ pub struct Herd {
 }
 
 impl Herd {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, species: &'static Species) -> Self {
         let dim = wgpu::TextureViewDimension::D2;
         Self {
+            species,
             layout: layout(device, "caballo", &[l_tex(0, dim, false), l_tex(1, dim, false), l_tex(2, dim, false), l_samp(3)]),
             samp: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("caballo"),
@@ -253,24 +289,25 @@ impl Herd {
     }
 
     /// Prepara lo que haga falta. La malla mínima se carga en el acto; la normal,
-    /// en otro hilo y solo si se va a usar (`wait` la espera). Falso si no se pudo.
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, full: bool, wait: bool) -> bool {
+    /// en otro hilo y solo si se va a usar (`wait` la espera).
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, full: bool, wait: bool) {
         if self.mini.is_none() && !self.failed {
-            match load(&MINI) {
+            match load(&self.species.mini) {
                 Ok(d) => {
                     self.skeleton = Some(d.bind);
                     self.mini = Some(self.upload(device, queue, &d));
                 }
                 Err(e) => {
-                    log::error!("sin caballos: {e:#}");
+                    log::error!("{}: {e:#}", self.species.name);
                     self.failed = true;
                 }
             }
         }
         if full && self.full.is_none() && !self.failed {
+            let species = self.species;
             let rx = self.coming.get_or_insert_with(|| {
                 let (tx, rx) = channel();
-                std::thread::spawn(move || tx.send(load(&FULL)));
+                std::thread::spawn(move || tx.send(load(&species.full)));
                 rx
             });
             let got = if wait { rx.recv().ok() } else { rx.try_recv().ok() };
@@ -279,18 +316,22 @@ impl Herd {
                     self.full = Some(self.upload(device, queue, &d));
                     self.coming = None;
                 }
-                Some(Err(e)) => log::warn!("caballo detallado: {e:#}"),
+                Some(Err(e)) => log::warn!("{} detallado: {e:#}", species.name),
                 None => {}
             }
         }
-        self.mini.is_some()
+    }
+
+    /// Suelta la malla detallada de un animal que ya no se usa.
+    pub fn release(&mut self) {
+        (self.full, self.coming) = (None, None);
     }
 
     fn mesh(&self, full: bool) -> Option<&Mesh> {
         self.full.as_ref().filter(|_| full).or(self.mini.as_ref())
     }
 
-    /// Cuerpo, y pelo recortado, de un caballo.
+    /// Cuerpo, y pelo recortado, de un animal.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, pipes: &[wgpu::RenderPipeline; 2], full: bool, body: u32) {
         let Some(m) = self.mesh(full) else { return };
         pass.set_bind_group(2, &m.bind, &[]);
@@ -310,16 +351,17 @@ impl Herd {
         pass.draw_indexed(0..m.harness, 0, first..first + 1);
     }
 
-    /// Matrices de piel: el galope del reno, con cuello y cola de caballo.
+    /// Matrices de piel: el galope común, con el alcance y la cola de la especie.
     pub fn pose(&self, g: &Gait) -> [Mat4; BONES] {
         use std::f32::consts::TAU;
         let Some(bones) = &self.skeleton else { return [Mat4::IDENTITY; BONES] };
         let mut rot = [Quat::IDENTITY; BONES];
-        let (base, bob) = reindeer::motion(g);
-        rot[..reindeer::BONES].copy_from_slice(&base);
+        let (base, bob) = gait::motion(g);
+        rot[..gait::BONES].copy_from_slice(&base);
         let amp = (0.55 + 0.45 * g.effort) * g.stride;
+        let tail = self.species.tail;
         // Galope más abierto: las delanteras se adelantan y cada par va menos a la vez.
-        for (legs, reach, lead) in [(FRONT, 0.30, 0.0), (HIND, 0.16, 0.45)] {
+        for (legs, reach, lead) in [(FRONT, self.species.reach[0], 0.0), (HIND, self.species.reach[1], 0.45)] {
             for (k, leg) in legs.into_iter().enumerate() {
                 let a = g.phase * TAU - lead - if k == 0 { 0.0 } else { 0.55 };
                 rot[leg] *= Quat::from_rotation_x(reach * amp * if lead == 0.0 { -a.sin() } else { a.sin() });
@@ -327,12 +369,12 @@ impl Herd {
         }
         // La cola flota hacia atrás con la marcha y cada tramo sigue al anterior.
         let sway = |lag: f32| (g.phase * TAU - lag).sin();
-        let drift = |lag: f32| 0.16 * (g.time * 0.9 + g.seed - lag).sin();
-        let lift = -0.55 * amp;
+        let drift = |lag: f32| 0.16 * tail * (g.time * 0.9 + g.seed - lag).sin();
+        let lift = -0.55 * amp * tail;
         rot[TAIL] = Quat::from_rotation_z(drift(0.0) * 0.5) * Quat::from_rotation_x(lift - 0.12 * amp * sway(0.9));
         rot[TAIL2] = Quat::from_rotation_z(drift(0.7)) * Quat::from_rotation_x(lift * 0.55 - 0.16 * amp * sway(1.8));
         rot[TAIL3] = Quat::from_rotation_z(drift(1.4) * 1.3) * Quat::from_rotation_x(lift * 0.25 - 0.22 * amp * sway(2.8));
-        reindeer::skin(bones, &rot, bob)
+        gait::skin(bones, &rot, bob)
     }
 }
 
@@ -341,13 +383,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn las_dos_mallas_estan_completas() {
-        for f in [&FULL, &MINI] {
-            let d = load(f).unwrap();
-            assert!(d.indices.iter().all(|i| (*i as usize) < d.verts.len()));
-            assert!(d.verts.iter().all(|v| v.weights.iter().map(|w| *w as u32).sum::<u32>() == 255 && v.bones.iter().all(|b| (*b as usize) < BONES)));
-            assert!(d.bind.iter().enumerate().all(|(i, (p, _))| p.is_none_or(|p| p < i)));
-        }
-        assert!(load(&MINI).unwrap().indices.len() * 5 < load(&FULL).unwrap().indices.len());
+    fn las_mallas_estan_completas() {
+        std::thread::scope(|scope| {
+            for s in [&HORSE, &REINDEER] {
+                let [full, mini] = [&s.full, &s.mini].map(|f| scope.spawn(|| load(f).unwrap()));
+                scope.spawn(move || {
+                    let (full, mini) = (full.join().unwrap(), mini.join().unwrap());
+                    for d in [&full, &mini] {
+                        assert!(d.indices.iter().all(|i| (*i as usize) < d.verts.len()));
+                        assert!(d.verts.iter().all(|v| v.weights.iter().map(|w| *w as u32).sum::<u32>() == 255 && v.bones.iter().all(|b| (*b as usize) < BONES)));
+                        assert!(d.bind.iter().enumerate().all(|(i, (p, _))| p.is_none_or(|p| p < i)));
+                    }
+                    assert!(mini.indices.len() * 5 < full.indices.len());
+                });
+            }
+        });
     }
 }

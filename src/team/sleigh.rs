@@ -22,11 +22,11 @@ const LANTERN: usize = 4;
 fn material(tag: usize) -> Material {
     let v = Vec3::new;
     match tag {
-        PAINT => Material { color: v(0.30, 0.012, 0.014), gloss: 0.7, emissive: 0.0, fur: 0.0 },
-        GOLD => Material { color: v(0.60, 0.40, 0.09), gloss: 0.9, emissive: 0.0, fur: 0.0 },
-        IRON => Material { color: v(0.03, 0.03, 0.035), gloss: 0.5, emissive: 0.0, fur: 0.0 },
-        LEATHER => Material { color: v(0.05, 0.022, 0.014), gloss: 0.2, emissive: 0.0, fur: 0.0 },
-        _ => Material { color: v(1.0, 0.55, 0.2), gloss: 0.0, emissive: 2.2, fur: 0.0 },
+        PAINT => Material { color: v(0.30, 0.012, 0.014), gloss: 0.7, emissive: 0.0 },
+        GOLD => Material { color: v(0.60, 0.40, 0.09), gloss: 0.9, emissive: 0.0 },
+        IRON => Material { color: v(0.03, 0.03, 0.035), gloss: 0.5, emissive: 0.0 },
+        LEATHER => Material { color: v(0.05, 0.022, 0.014), gloss: 0.2, emissive: 0.0 },
+        _ => Material { color: v(1.0, 0.55, 0.2), gloss: 0.0, emissive: 2.2 },
     }
 }
 
@@ -81,7 +81,7 @@ pub fn build() -> (Vec<SkinVertex>, Vec<u32>) {
         p.push(bx(IRON, l + Vec3::Y * 0.065, v(0.038, 0.006, 0.038), 0.012));
     }
 
-    let raw = sdf::mesh(&p, v(-0.85, -0.05, -1.7), v(0.85, 1.75, 1.5), 0.02, None);
+    let raw = sdf::mesh(&p, v(-0.85, -0.05, -1.7), v(0.85, 1.75, 1.5), 0.02);
     let verts = raw
         .pos
         .iter()

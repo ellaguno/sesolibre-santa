@@ -83,12 +83,8 @@ pub struct RawMesh {
 }
 
 /// Extrae la superficie de nivel cero dentro de la caja `lo..hi`.
-/// `floor` recorta todo lo que quede por debajo de esa altura (suelas planas).
-pub fn mesh(prims: &[Prim], lo: Vec3, hi: Vec3, cell: f32, floor: Option<f32>) -> RawMesh {
-    let field = |p: Vec3| {
-        let d = eval(prims, p);
-        floor.map_or(d, |y| d.max(y - p.y))
-    };
+pub fn mesh(prims: &[Prim], lo: Vec3, hi: Vec3, cell: f32) -> RawMesh {
+    let field = |p: Vec3| eval(prims, p);
     let n = ((hi - lo) / cell).ceil().as_uvec3() + 1;
     let (nx, ny, nz) = (n.x as usize + 1, n.y as usize + 1, n.z as usize + 1);
     let at = |i: usize, j: usize, k: usize| lo + Vec3::new(i as f32, j as f32, k as f32) * cell;
@@ -202,7 +198,7 @@ pub struct SkinVertex {
     pub bones: [u8; 4],
     pub weights: [u8; 4],
     pub color: [u8; 4],
-    /// brillo, emisión, largo del pelo (1 = 12 cm), sin uso.
+    /// brillo, emisión y dos sin uso.
     pub mat: [u8; 4],
 }
 
@@ -210,11 +206,7 @@ pub struct Material {
     pub color: Vec3,
     pub gloss: f32,
     pub emissive: f32,
-    /// Largo del pelo en metros.
-    pub fur: f32,
 }
-
-pub const MAX_FUR: f32 = 0.12;
 
 pub fn vertex(pos: Vec3, normal: Vec3, bones: [u8; 4], weights: [u8; 4], m: &Material) -> SkinVertex {
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
@@ -227,7 +219,7 @@ pub fn vertex(pos: Vec3, normal: Vec3, bones: [u8; 4], weights: [u8; 4], m: &Mat
         bones,
         weights,
         color: [q(c.x), q(c.y), q(c.z), 255],
-        mat: [q(m.gloss), q(m.emissive / 8.0), q(m.fur / MAX_FUR), 0],
+        mat: [q(m.gloss), q(m.emissive / 8.0), 0, 0],
     }
 }
 

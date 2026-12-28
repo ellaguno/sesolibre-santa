@@ -4,9 +4,8 @@ const BODIES: u32 = 10u;
 
 struct Team {
     bones: array<mat4x4<f32>, 270>, // BODIES * BONES, ya relativas a la cámara
-    info: array<vec4<f32>, 10>,     // x capas de pelo, y tinte, z semilla
+    info: array<vec4<f32>, 10>,     // y tinte, z semilla
     lights: array<vec4<f32>, 3>,    // faroles y tablero: xyz relativo a la cámara, w intensidad
-    flow: vec4<f32>,                // hacia dónde se peina el pelo (viento + gravedad)
 };
 @group(1) @binding(0) var<uniform> U: Team;
 
