@@ -17,6 +17,7 @@ struct VsOut {
     @location(4) my: vec3<f32>,
     @location(5) mz: vec3<f32>,
     @location(6) @interpolate(flat) tint: f32,
+    @location(7) @interpolate(flat) bounce: f32,
 };
 
 @vertex
@@ -34,6 +35,7 @@ fn vs(@builtin(instance_index) body: u32, @location(0) pos: vec3<f32>, @location
     o.my = m[1].xyz;
     o.mz = m[2].xyz;
     o.tint = U.info[body].y;
+    o.bounce = U.info[body].w;
     return o;
 }
 
@@ -48,7 +50,7 @@ fn fs_body(in: VsOut) -> @location(0) vec4<f32> {
     let lit = team_light(in.rel, n, v, 0.45);
     let fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
     let shine = lit.spec + sample_sky(reflect(-v, n)) * fres * 1.5;
-    return vec4<f32>(albedo * lit.light + shine * t.a * t.a, 1.0);
+    return vec4<f32>(albedo * (lit.light + snow_bounce(in.rel, n, in.bounce)) + shine * t.a * t.a, 1.0);
 }
 
 @fragment
@@ -61,6 +63,6 @@ fn fs_hair(in: VsOut) -> @location(0) vec4<f32> {
     // Contraluz de luna en el borde, como en el pelaje de los renos.
     let l = G.moon_dir.xyz;
     let rim = pow(1.0 - abs(dot(n, v)), 3.0) * max(dot(l, -v) * 0.5 + 0.5, 0.0);
-    let col = t.rgb * in.tint * lit.light + ship_light(in.rel.y + G.cam_pos.y) * rim * 0.08 * (t.rgb + 0.08);
+    let col = t.rgb * in.tint * (lit.light + snow_bounce(in.rel, n, in.bounce)) + ship_light(in.rel.y + G.cam_pos.y) * rim * 0.08 * (t.rgb + 0.08);
     return vec4<f32>(col, 1.0);
 }

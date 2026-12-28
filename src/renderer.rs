@@ -31,6 +31,7 @@ struct Globals {
     orb: [f32; 4],
     planet: [f32; 4],
     site: [f32; 4],
+    guide: [f32; 4],
 }
 
 pub struct FrameParams<'a> {
@@ -760,10 +761,11 @@ impl Renderer {
             resolution: [self.width as f32, self.height as f32, frame.cloud_cover, frame.cloud_steps as f32],
             wind: [frame.wind.x, frame.wind.y, frame.frame as f32, px_per_rad],
             cloud: [frame.cloud_layer.0, frame.cloud_layer.1, self.climate.0, self.climate.1],
-            world: [if h.world == World::Moon { MOON_RADIUS_M } else { EARTH_RADIUS } as f32, h.world as u32 as f32, h.space, h.fade],
+            world: [if h.world == World::Moon { MOON_RADIUS_M } else { EARTH_RADIUS } as f32, h.world.code(), h.space, h.fade],
             orb: h.orb.extend(h.orb_dist).to_array(),
             planet: h.planet.extend(0.0).to_array(),
             site: [h.lat, h.lon, h.aurora, 0.0],
+            guide: h.guide.to_array(),
         };
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         let t = &self.targets;

@@ -35,7 +35,13 @@ pub const WORLD: &[(&str, f64, f64)] = &[
     ("Guadalajara", 20.677, -103.347),
     ("Monterrey", 25.672, -100.309),
     ("Tokio", 35.68, 139.767),
+    ("Belén", 31.7043, 35.2076),
 ];
+
+/// A donde los lleva la estrella al salir del desierto.
+pub fn bethlehem() -> (&'static str, f64, f64) {
+    WORLD[WORLD.len() - 1]
+}
 
 /// Nombre de un destino en el idioma actual.
 pub fn local(name: &str) -> &str {
@@ -53,6 +59,7 @@ pub fn local(name: &str) -> &str {
         "Zúrich" => "Zurich",
         "Múnich" => "Munich",
         "París" => "Paris",
+        "Belén" => "Bethlehem",
         n => n,
     };
     crate::lang::t(name, en)

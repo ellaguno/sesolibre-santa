@@ -1,5 +1,6 @@
 //! Animales con malla y texturas hechas fuera del juego, en versión normal y
-//! mínima, con un mismo esqueleto: el del galope más dos huesos de cola.
+//! mínima, con un mismo esqueleto: el del galope, dos huesos más de cola y, en el
+//! elefante, cuatro de trompa.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3};
@@ -16,6 +17,14 @@ const FRONT: [usize; 2] = [9, 13];
 const HIND: [usize; 2] = [17, 21];
 const TAIL2: usize = 25;
 const TAIL3: usize = 26;
+const TRUNK: usize = 27;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Gallop,
+    Pace,
+    Walk,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -78,8 +87,33 @@ pub struct Species {
     reach: [f32; 2],
     /// Cuánto levanta y mece la cola.
     tail: f32,
+    step: Step,
+    /// Ritmo de sus pasos respecto al galope del tiro.
+    pub rate: f32,
 }
 
+pub static CAMEL: Species = Species {
+    name: "dromedario",
+    full: files!("camello"),
+    mini: files!("camello_mini"),
+    hitch: (SPINE2, Vec3::new(0.0, 2.137, -0.21)),
+    collar_top: (NECK1, Vec3::new(0.0, 1.958, -0.597)),
+    reach: [0.0; 2],
+    tail: 0.7,
+    step: Step::Pace,
+    rate: 0.62,
+};
+pub static ELEPHANT: Species = Species {
+    name: "elefante",
+    full: files!("elefante"),
+    mini: files!("elefante_mini"),
+    hitch: (SPINE2, Vec3::new(0.0, 2.789, 0.0)),
+    collar_top: (NECK1, Vec3::new(0.0, 2.918, -0.696)),
+    reach: [0.0; 2],
+    tail: 0.5,
+    step: Step::Walk,
+    rate: 0.42,
+};
 pub static HORSE: Species = Species {
     name: "caballo",
     full: files!("caballo"),
@@ -88,6 +122,8 @@ pub static HORSE: Species = Species {
     collar_top: (NECK1, Vec3::new(0.0, 1.56, -0.27)),
     reach: [0.30, 0.16],
     tail: 1.0,
+    step: Step::Gallop,
+    rate: 1.0,
 };
 pub static REINDEER: Species = Species {
     name: "reno",
@@ -97,6 +133,8 @@ pub static REINDEER: Species = Species {
     collar_top: (NECK1, Vec3::new(0.0, 1.41, -0.13)),
     reach: [0.22, 0.12],
     tail: 0.4,
+    step: Step::Gallop,
+    rate: 1.0,
 };
 
 /// Lee el archivo por partes, en orden.
@@ -165,9 +203,9 @@ fn load(f: &Files) -> anyhow::Result<Data> {
     let mut c = Cursor(f.mesh);
     anyhow::ensure!(c.take::<u8>(4) == b"ANI1", "malla dañada");
     let n = c.take::<u32>(6);
-    anyhow::ensure!(n[0] as usize == BONES, "esqueleto inesperado");
+    anyhow::ensure!((27..=BONES).contains(&(n[0] as usize)), "esqueleto inesperado");
     let mut bind = [(None, Vec3::ZERO); BONES];
-    for b in &mut bind {
+    for b in &mut bind[..n[0] as usize] {
         let parent = c.take::<i32>(1)[0];
         *b = ((parent >= 0).then_some(parent as usize), Vec3::from_slice(&c.take::<f32>(3)));
     }
@@ -356,7 +394,10 @@ impl Herd {
         use std::f32::consts::TAU;
         let Some(bones) = &self.skeleton else { return [Mat4::IDENTITY; BONES] };
         let mut rot = [Quat::IDENTITY; BONES];
-        let (base, bob) = gait::motion(g);
+        let (base, bob) = match self.species.step {
+            Step::Gallop => gait::motion(g),
+            step => gait::amble(g, step == Step::Walk),
+        };
         rot[..gait::BONES].copy_from_slice(&base);
         let amp = (0.55 + 0.45 * g.effort) * g.stride;
         let tail = self.species.tail;
@@ -374,6 +415,13 @@ impl Herd {
         rot[TAIL] = Quat::from_rotation_z(drift(0.0) * 0.5) * Quat::from_rotation_x(lift - 0.12 * amp * sway(0.9));
         rot[TAIL2] = Quat::from_rotation_z(drift(0.7)) * Quat::from_rotation_x(lift * 0.55 - 0.16 * amp * sway(1.8));
         rot[TAIL3] = Quat::from_rotation_z(drift(1.4) * 1.3) * Quat::from_rotation_x(lift * 0.25 - 0.22 * amp * sway(2.8));
+        if self.species.step == Step::Walk {
+            // La trompa va algo recogida al frente y cada tramo sigue al anterior.
+            for (i, r) in rot[TRUNK..].iter_mut().enumerate() {
+                let lag = i as f32 * 0.8;
+                *r = Quat::from_rotation_z(0.10 * (g.time * 1.1 + g.seed - lag).sin()) * Quat::from_rotation_x(0.16 + 0.05 * i as f32 + 0.13 * (g.time * 0.8 - lag).sin());
+            }
+        }
         gait::skin(bones, &rot, bob)
     }
 }
@@ -385,7 +433,7 @@ mod tests {
     #[test]
     fn las_mallas_estan_completas() {
         std::thread::scope(|scope| {
-            for s in [&HORSE, &REINDEER] {
+            for s in [&HORSE, &REINDEER, &CAMEL, &ELEPHANT] {
                 let [full, mini] = [&s.full, &s.mini].map(|f| scope.spawn(|| load(f).unwrap()));
                 scope.spawn(move || {
                     let (full, mini) = (full.join().unwrap(), mini.join().unwrap());

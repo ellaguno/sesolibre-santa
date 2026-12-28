@@ -1,7 +1,7 @@
-//! Los tres mundos (Tierra, Polo Norte mágico y Luna) y lo que hay entre
+//! Los mundos (Tierra, Polo Norte mágico, Oriente y Luna) y lo que hay entre
 //! ellos: posiciones aparentes de la Tierra y la Luna desde el trineo.
 
-use glam::{DVec3, Mat3, Quat, Vec3};
+use glam::{DVec3, Mat3, Quat, Vec3, Vec4};
 
 use crate::{team::{orientation, SleighPose}, astro::Sky, geo::{World, EARTH_RADIUS, MOON_RADIUS_M}};
 
@@ -31,6 +31,8 @@ pub struct Heavens {
     pub lat: f32,
     pub lon: f32,
     pub aurora: f32,
+    /// Dirección a la estrella de los Reyes y su brillo (0 si no la hay).
+    pub guide: Vec4,
 }
 
 /// Posición de la cámara respecto al centro de la Tierra. `anchor` es el punto
@@ -96,7 +98,7 @@ pub fn below(pos: DVec3, anchor: (f64, f64), lat: f64, lon: f64) -> (f64, f64) {
 
 #[allow(clippy::too_many_arguments)]
 pub fn heavens(world: World, pos: DVec3, anchor: (f64, f64), sky: &Sky, moon_scale: f32, lat: f64, lon: f64, fade: f32, frame: Quat) -> Heavens {
-    let mut h = Heavens { world, space: 0.0, fade, orb: sky.moon_dir, orb_dist: 1.0, planet: Vec3::NEG_Y, lat: lat.to_radians() as f32, lon: lon.to_radians() as f32, aurora: 0.0 };
+    let mut h = Heavens { world, space: 0.0, fade, orb: sky.moon_dir, orb_dist: 1.0, planet: Vec3::NEG_Y, lat: lat.to_radians() as f32, lon: lon.to_radians() as f32, aurora: 0.0, guide: Vec4::ZERO };
     if world == World::Moon {
         // La Tierra, quieta sobre el horizonte, también agrandada.
         // Al alejarse toma el lugar y el tamaño que tiene desde el espacio.

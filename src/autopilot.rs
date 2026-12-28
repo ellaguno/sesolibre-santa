@@ -17,6 +17,8 @@ pub struct World<'a> {
     /// Cierto donde se sabe que no hay edificios, bosque ni agua.
     pub clear: &'a dyn Fn(f64, f64) -> bool,
     pub places: &'a [Place],
+    /// Lugar que señala la estrella de los Reyes, si va con ellos.
+    pub star: Option<&'a (String, DVec3)>,
     /// Chimenea pendiente más cercana, si hay.
     pub chimney: Option<DVec3>,
     pub cloud_top: f32,
@@ -211,6 +213,7 @@ impl Autopilot {
                 // Sobre los tejados, hacia la chimenea pendiente más cercana.
                 let heading = match (w.chimney, nearest) {
                     (Some(c), _) if flat_dist(c) > 60.0 => heading_to(pos, c),
+                    (None, _) if w.star.is_some_and(|s| flat_dist(s.1) > 700.0) => heading_to(pos, w.star.unwrap().1),
                     (None, Some(p)) if flat_dist(p.pos) > 700.0 => heading_to(pos, p.pos),
                     _ => wander,
                 };
@@ -260,7 +263,7 @@ impl Autopilot {
                     // El pueblo o ciudad más cercano que quede por delante y no encima.
                     let ahead = |p: &&Place| flat_dist(p.pos) > 9000.0 && wrap(heading_to(pos, p.pos) - s.yaw).abs() < 1.9;
                     let pick = w.places.iter().filter(ahead).min_by(|a, b| (flat_dist(a.pos) * (1.0 + a.rank as f64)).total_cmp(&(flat_dist(b.pos) * (1.0 + b.rank as f64))));
-                    self.destination = pick.map(|p| (p.name.clone(), p.pos));
+                    self.destination = w.star.cloned().or_else(|| pick.map(|p| (p.name.clone(), p.pos)));
                 }
                 let (heading, left) = match &self.destination {
                     Some((_, p)) => (heading_to(pos, *p), flat_dist(*p)),

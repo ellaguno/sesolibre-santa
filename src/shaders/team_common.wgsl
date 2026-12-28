@@ -1,10 +1,10 @@
 // Lo que comparten las mallas del tiro: huesos, faroles y su luz.
-const BONES: u32 = 27u;
+const BONES: u32 = 31u;
 const BODIES: u32 = 10u;
 
 struct Team {
-    bones: array<mat4x4<f32>, 270>, // BODIES * BONES, ya relativas a la cámara
-    info: array<vec4<f32>, 10>,     // y tinte, z semilla
+    bones: array<mat4x4<f32>, 310>, // BODIES * BONES, ya relativas a la cámara
+    info: array<vec4<f32>, 10>,     // y tinte, z semilla, w rebote
     lights: array<vec4<f32>, 3>,    // faroles y tablero: xyz relativo a la cámara, w intensidad
 };
 @group(1) @binding(0) var<uniform> U: Team;
@@ -38,5 +38,10 @@ fn team_light(rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>, furry: f32) -> Lit {
     }
     spec += moon * pow(max(dot(n, normalize(l + v)), 0.0), 90.0) * 1.2;
     return Lit(light, spec);
+}
+
+// Luz de luna que devuelve la nieve de abajo; `k` 0 la apaga.
+fn snow_bounce(rel: vec3<f32>, n: vec3<f32>, k: f32) -> vec3<f32> {
+    return ship_light(rel.y + G.cam_pos.y) * k * (0.65 - 0.35 * n.y);
 }
 

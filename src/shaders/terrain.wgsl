@@ -126,10 +126,29 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     albedo = mix(albedo, canopy, cover * painted);
     albedo *= 1.0 - cover * (1.0 - painted) * 0.5;
 
+    if (G.world.y == 0.5) {
+        // Arena con rizos del viento, y arenisca a capas en lo empinado.
+        let sand = mix(vec3<f32>(0.50, 0.33, 0.18), vec3<f32>(0.74, 0.54, 0.33), clamp(n_big.g * 0.7 + n_mid.r * 0.5 - 0.1, 0.0, 1.0));
+        let layer = textureSampleLevel(noise_tex, rep_samp, vec2<f32>(h / 46.0 + n_big.r * 0.3, 0.37), 0.0).r;
+        let stone = mix(vec3<f32>(0.20, 0.095, 0.05), vec3<f32>(0.40, 0.25, 0.15), smoothstep(0.35, 0.65, layer)) * (0.75 + 0.5 * n_fine.g);
+        let cliff = smoothstep(0.27, 0.40, slope);
+        albedo = mix(sand * (0.88 + 0.24 * n_fine.a), stone, cliff);
+        // La cara que cae queda en sombra: con la luna alta, eso dibuja la duna.
+        albedo *= mix(0.42, 1.12, smoothstep(-0.34, 0.12, -dot(n.xz, vec2<f32>(0.94, 0.34))));
+        let across = vec2<f32>(0.94, 0.34);
+        let foot = dist / G.wind.w / max(dot(n, -in.rel / dist), 0.15);
+        for (var k = 0; k < 2; k++) {
+            let len = select(5.2, 0.55, k == 1);
+            let show = (1.0 - smoothstep(0.10, 0.32, foot / len)) * (1.0 - cliff) * select(0.10, 0.20, k == 1);
+            let phase = (dot(world.xz, across) + (n_fine.r * 6.0 + n_mid.g * 40.0) * select(1.0, 0.35, k == 1)) / len * 2.0 * PI;
+            n = normalize(n + vec3<f32>(across.x, 0.0, across.y) * cos(phase) * show);
+        }
+    }
+
     let ndl = max(dot(n, G.moon_dir.xyz), 0.0);
     let ambient = sample_sky(normalize(n + vec3<f32>(0.0, 1.2, 0.0))) * ao;
     var col = albedo * (moon_light(h) * ndl / PI + ambient);
-    if (G.world.y == 1.0) { col += albedo * village_light(world, n); }
+    if (G.world.y == 1.0 || G.world.y == 0.5) { col += albedo * village_light(world, n); }
     if (water > 0.0) {
         // Agua oscura: refleja el cielo y rompe el reflejo de la luna en destellos.
         let v = normalize(in.rel);

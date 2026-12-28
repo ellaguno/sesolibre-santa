@@ -180,6 +180,24 @@ fn pole_height(x: f64, z: f64) -> f32 {
     12.0 + dunes * out + wall
 }
 
+/// Perfil de una duna: sube suave de cara al viento y cae de golpe detrás.
+fn dune(p: f64, len: f64) -> f32 {
+    let t = (p / len).rem_euclid(1.0) as f32;
+    if t < 0.74 { smoothstep(0.0, 0.74, t) } else { 1.0 - smoothstep(0.74, 1.0, t) }
+}
+
+/// Oriente: un llano junto al campamento, mar de dunas y mesetas de arenisca.
+fn desert_height(x: f64, z: f64) -> f32 {
+    let r = (x - VILLAGE.0).hypot(z - VILLAGE.1) as f32;
+    let out = smoothstep(170.0, 760.0, r);
+    let warp = (fbm(x / 1500.0, z / 1500.0, 3, 611) as f64 - 0.5) * 1100.0;
+    let big = 16.0 + 80.0 * smoothstep(0.30, 0.68, fbm(x / 2100.0, z / 2100.0, 3, 617));
+    let sand = dune(x * 0.94 + z * 0.34 + warp, 690.0) * big + dune(x * 0.80 - z * 0.60 + warp * 0.45, 260.0) * 15.0;
+    let mesa = smoothstep(0.555, 0.605, fbm(x / 3900.0, z / 3900.0, 4, 631));
+    let steps = (mesa * 170.0 + 60.0 * smoothstep(0.62, 0.66, fbm(x / 3900.0, z / 3900.0, 4, 631))) * smoothstep(3200.0, 5200.0, r);
+    180.0 + sand * out * (1.0 - 0.8 * mesa) + steps
+}
+
 /// Cráteres de un tamaño: (altura) sumando los de las celdas vecinas.
 fn craters(x: f64, z: f64, cell: f64, depth: f32, seed: u32) -> f32 {
     let (cx, cz) = ((x / cell).floor(), (z / cell).floor());
@@ -221,6 +239,7 @@ fn invented(world: World, x: f64, z: f64) -> f32 {
     match world {
         World::Earth => offline_height(x, z),
         World::Pole => pole_height(x, z),
+        World::Desert => desert_height(x, z),
         World::Moon => moon_height(x, z),
     }
 }
@@ -235,7 +254,7 @@ fn invented_forest(world: World, x: f64, z: f64, h: f32, slope: f32) -> f32 {
             let lane = smoothstep(16.0, 34.0, (x as f32).abs()) ;
             ring * lane * smoothstep(0.36, 0.56, fbm(x / 170.0, z / 170.0, 3, 241)) * (1.0 - smoothstep(0.5, 0.9, slope)) * 0.75
         }
-        World::Moon => 0.0,
+        World::Moon | World::Desert => 0.0,
     }
 }
 

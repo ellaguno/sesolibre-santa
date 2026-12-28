@@ -197,6 +197,33 @@ fn aurora(dir: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
     return sum * 0.055 * exp(-far * 0.055) * smoothstep(0.02, 0.14, dir.y);
 }
 
+// La estrella que guía a los Reyes: núcleo, destellos en cruz y una estela que
+// baja hacia el lugar que señala.
+fn guide_star(dir: vec3<f32>) -> vec3<f32> {
+    let s = G.guide.xyz;
+    let ahead = dot(dir, s);
+    if (G.guide.w <= 0.0 || ahead < 0.7) { return vec3<f32>(0.0); }
+    let right = normalize(cross(s, vec3<f32>(0.0, 1.0, 0.0)));
+    let up = cross(right, s);
+    let p = vec2<f32>(dot(dir, right), dot(dir, up)) / ahead;
+    let r = length(p);
+    let t = G.cam_pos.w;
+    let beat = 1.0 + 0.10 * sin(t * 2.1) + 0.05 * sin(t * 5.7);
+    let a = abs(p);
+    let q = abs(vec2<f32>(p.x + p.y, p.x - p.y)) * 0.7071;
+    // Destellos: finos y largos, más el de abajo.
+    let down = select(0.085, 0.20, p.y < 0.0);
+    var ray = exp(-a.x / (0.0016 * max(1.0 - a.y / (down * 2.2), 0.05))) * exp(-a.y / down * 2.4);
+    ray += 0.7 * exp(-a.y / (0.0014 * max(1.0 - a.x / 0.15, 0.05))) * exp(-a.x / 0.034);
+    ray += 0.35 * (exp(-q.x / 0.0012) * exp(-q.y / 0.013) + exp(-q.y / 0.0012) * exp(-q.x / 0.013));
+    let core = exp(-r * r / (0.0042 * 0.0042));
+    let halo = 0.055 * exp(-r / 0.020) + 0.012 * exp(-r / 0.085);
+    // Estela: un velo que se abre y se apaga hacia el horizonte.
+    let fall = max(-p.y, 0.0);
+    let veil = 0.020 * exp(-pow(p.x / (0.004 + fall * 0.055), 2.0)) * exp(-fall / 0.16) * smoothstep(0.0, 0.01, fall);
+    return (vec3<f32>(1.0, 0.95, 0.84) * (core * 26.0 + ray * 3.2 * beat) + vec3<f32>(1.0, 0.80, 0.50) * (halo * beat + veil) * 3.0) * G.guide.w;
+}
+
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let dir = view_dir(in.ndc);
@@ -232,6 +259,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
             let ext_o = mix(ext, vec3<f32>(1.0), G.world.z);
             col = mix(col, moon_surface(hit.xyz, hit.xyz, m3, G.orb.xyz, G.orb.w) * ext_o + sample_sky(dir) * 0.3, hit.w);
         }
+        col += guide_star(dir) * mix(ext, vec3<f32>(1.0), 0.5) * horizon * (1.0 - G.world.z);
         if (G.world.z > 0.0) { col = mix(col, with_earth(dir, col), min(G.world.z * 4.0, 1.0)); }
     } else {
         // En la Luna: cielo negro, el Sol pequeño y blanco, y la Tierra azul.

@@ -13,10 +13,11 @@ struct Globals {
     resolution: vec4<f32>,       // xy píxeles, z cobertura de nubes, w pasos de nube
     wind: vec4<f32>,             // xy desplazamiento acumulado del viento (m), z nº de cuadro, w píxeles por radián
     cloud: vec4<f32>,            // x base, y cima de la capa de nubes (m), z altitud de la nieve (m), w calidez 0..1
-    world: vec4<f32>,            // x radio del astro (m), y 0 Tierra 1 Polo 2 Luna, z espacio 0..1, w cortinilla
+    world: vec4<f32>,            // x radio del astro (m), y 0 Tierra 0.5 Oriente 1 Polo 2 Luna, z espacio 0..1, w cortinilla
     orb: vec4<f32>,              // xyz hacia el astro del cielo (Luna, o Tierra desde la Luna), w distancia en radios suyos
     planet: vec4<f32>,           // xyz centro de la Tierra respecto a la cámara, en radios
     site: vec4<f32>,             // x latitud, y longitud (rad), z aurora
+    guide: vec4<f32>,            // xyz hacia la estrella de los Reyes, w cuánto brilla
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
@@ -178,7 +179,9 @@ fn village_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let d = vec2<f32>(cos(a), sin(a));
     if (d.x < 0.93 && d.x > -0.9) { w += lamp_pool(p - d * 25.9, 3.2); }
     // El árbol ilumina toda la plaza, y las casas su entorno.
-    let tree = 30.0 * lamp_pool(p, 11.0);
+    // En Oriente, en su lugar, la hoguera que tiembla.
+    let fire = select(1.0, 1.15 + 0.12 * sin(G.cam_pos.w * 7.3) + 0.08 * sin(G.cam_pos.w * 17.1), G.world.y == 0.5);
+    let tree = 30.0 * lamp_pool(p, 11.0) * fire;
     let homes = 0.012 * exp(-pow((r - 84.0) / 22.0, 2.0)) + 0.02 * exp(-dot(p + vec2<f32>(36.0, 0.0), p + vec2<f32>(36.0, 0.0)) / 900.0);
     return (vec3<f32>(1.0, 0.60, 0.28) * (w * 2.6 + homes * 2.0) + vec3<f32>(1.0, 0.72, 0.50) * tree * 0.5) * (0.4 + 0.6 * n.y);
 }

@@ -13,6 +13,7 @@ mod places;
 mod flight;
 mod font;
 mod geo;
+mod guide;
 mod lang;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -195,8 +196,9 @@ aterrizaje y viaje.
 Juego:
   --manual                arranca con el mando manual
   --routine RUTINA        reparto, rasante, nubes, aterrizaje, viaje o luna
-  --goto LUGAR            salta al arrancar a un destino de la lista (p. ej. Praga, polo o luna)
+  --goto LUGAR            salta al arrancar a un destino de la lista (p. ej. Praga, polo, oriente o luna)
   --polo / --luna         arranca en la aldea del Polo Norte o en la Luna
+  --oriente               arranca con los Reyes Magos en su campamento del desierto
   --inicio                muestra el menú de arranque (es lo normal si no se pide lugar ni rutina)
   --lang es|en            idioma; por omisión el del sistema (español, o inglés si es otro)
   --hud / --no-hud        ayuda y datos en pantalla (no por omisión: están en el tablero)
@@ -224,7 +226,7 @@ Trineo y cámara:
                               (metros; +X este, +Z sur, Y = altitud sobre el mar)
   --view VISTA                asiento (por omisión), detras, lado o frente
   --fov GRADOS                campo de visión vertical (60)
-  --tiro renos|caballos       quién tira del trineo (también en el menú)
+  --tiro renos|caballos|reyes quién tira del trineo, o a lomo con los Reyes Magos
   --no-team                   oculta el tiro y el trineo
   --alt METROS                altura inicial sobre el terreno sin --pos (380)
   --agl                       la Y de --pos y --look es altura sobre el terreno (solo --capture)
@@ -258,7 +260,7 @@ Main options (run with --lang es for the full list, in Spanish):
   --lat D --lon D         any place, in degrees
   --utc YYYY-MM-DDTHH:MM  date and time
   --manual                start with manual controls
-  --tiro reindeer|horses  who pulls the sleigh (also in the menu)
+  --tiro reindeer|horses|kings  who pulls the sleigh, or ride with the Three Kings
   --quality auto|alta|media|baja
   --no-music  --no-audio  --volume 0..2
   --video FILE.mp4 --seconds N --size WxH   render a video (needs ffmpeg)";
@@ -311,7 +313,7 @@ fn parse_args() -> Result<Args> {
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
-        a.direct |= matches!(arg.as_str(), "--lat" | "--lon" | "--pos" | "--routine" | "--manual" | "--goto" | "--alt" | "--menu" | "--polo" | "--luna");
+        a.direct |= matches!(arg.as_str(), "--lat" | "--lon" | "--pos" | "--routine" | "--manual" | "--goto" | "--alt" | "--menu" | "--polo" | "--luna" | "--oriente");
         let mut val = || it.next().with_context(|| format!("falta el valor de {arg}"));
         match arg.as_str() {
             "--capture" => a.capture_dir = Some(val()?),
@@ -340,7 +342,8 @@ fn parse_args() -> Result<Args> {
             "--tiro" => a.animal = match val()?.as_str() {
                 "renos" | "reindeer" => team::Animal::Reindeer,
                 "caballos" | "horses" => team::Animal::Horse,
-                _ => anyhow::bail!("--tiro espera renos o caballos"),
+                "reyes" | "kings" => team::Animal::Kings,
+                _ => anyhow::bail!("--tiro espera renos, caballos o reyes"),
             },
             "--agl" => a.agl = true,
             "--routine" => a.routine = Some(autopilot::Autopilot::parse(&val()?).context("--routine espera reparto, rasante, nubes, aterrizaje o viaje")?),
@@ -358,6 +361,10 @@ fn parse_args() -> Result<Args> {
             }
             "--polo" => a.world = geo::World::Pole,
             "--luna" => a.world = geo::World::Moon,
+            "--oriente" => {
+                a.world = geo::World::Desert;
+                a.animal = team::Animal::Kings;
+            }
             "--lang" => lang::set_english(match val()?.as_str() {
                 "es" => false,
                 "en" => true,
@@ -415,7 +422,12 @@ fn main() -> Result<()> {
     let mut args = parse_args()?;
     args.title |= !args.direct && args.capture_dir.is_none() && args.video.is_none();
     if args.title {
-        args.world = geo::World::Pole;
+        args.world = args.animal.home();
+    }
+    if args.world == geo::World::Desert {
+        // La misma hora solar que en el lugar de costumbre.
+        args.settings.unix_start -= (geo::DESERT.1 - args.settings.lon) / 360.0 * 86_400.0;
+        (args.settings.lat, args.settings.lon) = geo::DESERT;
     }
     if args.world == geo::World::Pole {
         args.settings.lat = 89.9;

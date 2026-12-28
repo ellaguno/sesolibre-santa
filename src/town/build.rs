@@ -4,6 +4,8 @@
 //! Todo queda relativo al centro de la tesela. Las teselas "completas"
 //! (nivel 14) llevan geometría; las lejanas (nivel 13) solo puntos de luz.
 
+#[path = "camp.rs"]
+mod camp;
 #[path = "moon.rs"]
 mod moon;
 #[path = "pole.rs"]
@@ -1054,8 +1056,8 @@ pub fn build(key: TileKey, proj: &Projection, bytes: &[u8]) -> TownData {
     if proj.world == World::Moon {
         buildings += moon::outposts(&mut c, half, &mut blocked);
     }
-    if proj.world == World::Pole && (VILLAGE.0 - origin.x).abs() < half as f64 && (VILLAGE.1 - origin.z).abs() < half as f64 {
-        pole::village(&mut c);
+    if matches!(proj.world, World::Pole | World::Desert) && (VILLAGE.0 - origin.x).abs() < half as f64 && (VILLAGE.1 - origin.z).abs() < half as f64 {
+        if proj.world == World::Pole { pole::village(&mut c) } else { camp::oasis(&mut c) }
         // Que el piloto pase por encima de la aldea y no se pose en ella.
         for y in 0..BLOCK {
             for x in 0..BLOCK {

@@ -311,12 +311,20 @@ impl Flight {
 }
 
 /// Cámara para una vista. `look` es el giro libre de la cabeza (yaw, pitch) en el asiento.
-pub fn camera(s: &SleighPose, view: View, look: (f32, f32), fov_y: f32) -> Camera {
-    let mut cam = Camera::new(s.to_world(sleigh::EYE), s.yaw + look.0, s.pitch - 0.07 + look.1);
+pub fn camera(s: &SleighPose, view: View, look: (f32, f32), fov_y: f32, mounted: bool) -> Camera {
+    let mut cam = Camera::new(s.to_world(if mounted { crate::team::RIDER } else { sleigh::EYE }), s.yaw + look.0, s.pitch - 0.07 + look.1);
+    if mounted {
+        // La mirada más baja, para ver el cuello del animal.
+        cam.pitch -= 0.06;
+    }
     cam.fov_y = fov_y;
     cam.roll = s.roll * (1.0 - (look.0.abs() / 1.2).min(1.0));
     let (eye, target) = match view {
         View::Seat => return cam,
+        // Más lejos, para que quepan los tres.
+        View::Chase if mounted => (Vec3::new(0.0, 5.2, 9.5), Vec3::new(0.2, 1.9, -6.0)),
+        View::Side if mounted => (Vec3::new(-8.6, 2.9, 1.4), Vec3::new(0.0, 1.7, -2.2)),
+        View::Front if mounted => (Vec3::new(0.6, 3.0, -14.0), Vec3::new(0.4, 1.8, -3.0)),
         View::Chase => (Vec3::new(0.0, 3.9, 8.2), Vec3::new(0.0, 1.3, -7.0)),
         View::Side => (Vec3::new(8.5, 2.3, -6.5), Vec3::new(0.0, 1.35, -6.5)),
         View::Front => (Vec3::new(3.5, 2.9, -8.5), Vec3::new(-0.2, 1.3, -1.6)),

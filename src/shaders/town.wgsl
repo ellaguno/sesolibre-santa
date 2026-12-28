@@ -490,6 +490,29 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
             let marks = smoothstep(0.02, 0.0, abs(sc.r - 0.5)) + smoothstep(0.015, 0.0, abs(sc.g - 0.46));
             albedo = albedo * 0.35 + 0.25 * marks;
             spec = (sample_sky(vec3<f32>(reflect(v, n).x, abs(reflect(v, n).y), reflect(v, n).z)) + WARM * 0.08) * max(fres, 0.12);
+        } else if (which == 5u) {
+            // Tela a rayas que deja pasar la luz de dentro.
+            if (in.seed.z == 1u) {
+                let k = fract(in.uv.x) - 0.5;
+                let aa = clamp(fwidth(in.uv.x), 0.01, 0.4);
+                albedo = mix(vec3<f32>(0.62, 0.50, 0.34) * (0.35 + 0.65 * smoothstep(0.02, 0.2, max(albedo.r, max(albedo.g, albedo.b)))), albedo, smoothstep(0.25 - aa * 0.5, 0.25 + aa * 0.5, abs(k)));
+            }
+            albedo *= 0.75 + 0.5 * grain.g;
+            if (dot(n, v) > 0.0) { n = -n; }
+            extra *= 0.7;
+            emit = (albedo + 0.02) * vec3<f32>(1.0, 0.52, 0.20) * f32(in.seed.y) / 255.0 * 1.7 * exp(-max(in.uv.y, 0.0) * 0.08);
+        } else if (which == 6u) {
+            let w1 = textureSampleLevel(noise_tex, rep_samp, world.xz / 9.0 + G.cam_pos.w * vec2<f32>(0.012, 0.007), 0.0).rg - 0.5;
+            let w2 = textureSampleLevel(noise_tex, rep_samp, world.xz / 2.3 - G.cam_pos.w * vec2<f32>(0.02, 0.011), 0.0).ba - 0.5;
+            let wn = normalize(vec3<f32>(w1.x * 0.07 + w2.x * 0.05, 1.0, w1.y * 0.07 + w2.y * 0.05));
+            let refl = reflect(v, wn);
+            let toward = vec3<f32>(refl.x, abs(refl.y), refl.z);
+            let f = 0.03 + 0.97 * pow(1.0 - max(dot(wn, -v), 0.0), 5.0);
+            // El cielo, la luna, la estrella y el fuego del campamento.
+            spec = (sample_sky(toward) + moon_light(world.y) * 40.0 * pow(max(dot(toward, G.moon_dir.xyz), 0.0), 350.0)
+                + vec3<f32>(1.0, 0.9, 0.7) * G.guide.w * 14.0 * pow(max(dot(toward, G.guide.xyz), 0.0), 900.0) + WARM * 0.05) * f;
+            albedo *= 1.3;
+            extra *= 0.6;
         } else {
             if (which == 4u) { spec = (sample_sky(reflect(v, n)) + WARM * 0.5 * pow(max(dot(reflect(v, n), vec3<f32>(0.3, 0.9, 0.3)), 0.0), 12.0)) * max(fres, 0.35); }
             // Papel de regalo con lunares.

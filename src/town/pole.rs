@@ -84,14 +84,14 @@ impl Build<'_, '_> {
         self.lathe(at, &prof, 12, Vec2::ZERO, color, seed, false);
     }
 
-    fn cuboid(&mut self, at: Vec2, y: f32, axis: Vec2, half: Vec2, tall: f32, color: [u8; 4], seed: [u8; 4]) {
+    pub(super) fn cuboid(&mut self, at: Vec2, y: f32, axis: Vec2, half: Vec2, tall: f32, color: [u8; 4], seed: [u8; 4]) {
         if self.c.full {
             let base = self.p(at, y);
             self.c.mesh.boxy(base, axis, half, tall, color, seed);
         }
     }
 
-    fn lamp(&mut self, at: Vec2, y: f32, color: Vec3, power: f32, radius: f32) {
+    pub(super) fn lamp(&mut self, at: Vec2, y: f32, color: Vec3, power: f32, radius: f32) {
         let (pos, phase) = (self.p(at, y), self.rng.next() * 0.79);
         self.c.light(pos, color, power, BULB, radius, phase);
     }
@@ -280,7 +280,7 @@ impl Build<'_, '_> {
         self.p(at, tall + 0.3)
     }
 
-    fn gift(&mut self, at: Vec2, y: f32, s: f32) {
+    pub(super) fn gift(&mut self, at: Vec2, y: f32, s: f32) {
         let axis = Vec2::from_angle(self.rng.next() * TAU);
         let (a, b) = ((self.rng.next() * 5.99) as usize, (self.rng.next() * 5.0) as u8);
         let half = Vec2::new(s, s * self.rng.range(0.7, 1.0));

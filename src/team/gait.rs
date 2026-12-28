@@ -1,4 +1,4 @@
-//! El galope: cómo se mueve cada hueso de un cuadrúpedo del tiro.
+//! El galope y las marchas: cómo se mueve cada hueso de un cuadrúpedo del tiro.
 //!
 //! En reposo está de pie mirando hacia -Z, con las pezuñas en y = 0.
 
@@ -95,6 +95,52 @@ pub fn motion(g: &Gait) -> ([Quat; BONES], Vec3) {
 
     // Todo el cuerpo sube y baja y cabecea con el ciclo.
     let bob = Vec3::new(0.0, 0.07 * amp * (g.phase * TAU - 1.2).sin() + 0.02 * (g.time * 0.7 + g.seed).sin(), 0.0);
+    (rot, bob)
+}
+
+/// Paso de los animales de los Reyes: ambladura del dromedario (cada costado va
+/// junto) y marcha del elefante (una pata tras otra). Mismos signos que `motion`.
+pub fn amble(g: &Gait, elephant: bool) -> ([Quat; BONES], Vec3) {
+    use std::f32::consts::TAU;
+    let x = Quat::from_rotation_x;
+    let mut rot = [Quat::IDENTITY; BONES];
+    let amp = (0.65 + 0.35 * g.effort) * g.stride;
+    let (reach, bend) = if elephant { (0.36, 0.55) } else { (0.46, 1.0) };
+    let leg = |first: usize, offset: f32, front: bool, rot: &mut [Quat; BONES]| {
+        let a = (g.phase - offset) * TAU;
+        let (swing, fold) = (a.sin(), a.cos().max(0.0).powf(1.3) * bend);
+        let angles = if front {
+            [0.04 + reach * swing, 0.40 * fold, -0.08 - 1.15 * fold, -0.45 * fold]
+        } else {
+            [reach * 0.9 * swing, -0.55 * fold, 0.06 + 0.75 * fold, -0.40 * fold]
+        };
+        for (i, angle) in angles.into_iter().enumerate() {
+            rot[first + i] = x(angle * amp);
+        }
+    };
+    let front_lag = if elephant { 0.25 } else { 0.09 };
+    leg(HIND_L, 0.0, false, &mut rot);
+    leg(FRONT_L, front_lag, true, &mut rot);
+    leg(HIND_R, 0.5, false, &mut rot);
+    leg(FRONT_R, 0.5 + front_lag, true, &mut rot);
+    // El lomo se mece de lado a lado y el cuello acompaña cada paso.
+    let (step, double) = ((g.phase * TAU).sin(), (g.phase * 2.0 * TAU).sin());
+    rot[HIPS] = Quat::from_rotation_z(0.025 * amp * step);
+    let look_yaw = 0.20 * wander(g.time * 0.21, g.seed);
+    let look_pitch = 0.08 * wander(g.time * 0.27, g.seed + 9.0);
+    let nod = if elephant { 0.03 } else { 0.07 };
+    rot[NECK1] = Quat::from_rotation_y(look_yaw * 0.4) * x(nod * amp * double + look_pitch * 0.5);
+    rot[NECK2] = Quat::from_rotation_y(look_yaw * 0.3) * x(-nod * 0.5 * amp * double);
+    rot[HEAD] = Quat::from_rotation_y(look_yaw * 0.4) * x(-nod * 0.6 * amp * double + look_pitch);
+    for (ear, s) in [(EAR_L, 1.0), (EAR_R, -1.0)] {
+        rot[ear] = if elephant {
+            // Solo se abren: hacia atrás se meterían en el cuello.
+            Quat::from_rotation_y(s * (0.30 + 0.26 * (g.time * 1.5 + 0.4 * s).sin() + 0.12 * wander(g.time * 0.5, g.seed)))
+        } else {
+            Quat::from_rotation_z(s * 0.22 * wander(g.time * 0.6, g.seed + 13.0 * s))
+        };
+    }
+    let bob = Vec3::new(0.03 * amp * step, 0.03 * amp * double + 0.02 * (g.time * 0.7 + g.seed).sin(), 0.0);
     (rot, bob)
 }
 

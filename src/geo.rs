@@ -14,6 +14,34 @@ pub enum World {
     Earth,
     Pole,
     Moon,
+    /// El desierto de Oriente, de donde salen los Reyes Magos.
+    Desert,
+}
+
+/// Latitud y longitud que se le suponen al campamento de los Reyes, para su cielo.
+pub const DESERT: (f64, f64) = (31.0, 44.0);
+
+impl World {
+    /// Número con que lo distinguen los shaders: por encima de 1.5 no hay aire.
+    pub fn code(self) -> f32 {
+        match self {
+            World::Earth => 0.0,
+            World::Desert => 0.5,
+            World::Pole => 1.0,
+            World::Moon => 2.0,
+        }
+    }
+
+    /// De qué mundo se salió al espacio, según el lugar guardado.
+    pub fn at(lat: f64, lon: f64) -> Self {
+        if lat > 85.0 {
+            World::Pole
+        } else if (lat, lon) == DESERT {
+            World::Desert
+        } else {
+            World::Earth
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -73,6 +101,9 @@ impl Projection {
 
     /// Latitud y longitud en grados del punto de mundo (x, z).
     pub fn lat_lon(&self, x: f64, z: f64) -> (f64, f64) {
+        if self.world == World::Desert {
+            return DESERT;
+        }
         if self.world != World::Earth {
             return (90.0, 0.0);
         }
