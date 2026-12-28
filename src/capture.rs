@@ -40,6 +40,7 @@ pub fn run(job: &Job) -> Result<()> {
     let set = job.settings;
     let mut renderer = Renderer::new(&gpu.device, &gpu.queue, OUT_FORMAT, width, height, Projection::of(job.start.world, set.lat, set.lon))?;
     renderer.team.visible = job.start.show_team;
+    renderer.team.patient = true;
 
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("captura"),

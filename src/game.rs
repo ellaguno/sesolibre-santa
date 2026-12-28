@@ -11,7 +11,7 @@ use crate::{
     lang::{self, t},
     space::{self, Heavens},
     ufo,
-    team::{panel::{self, Button, Dash, Figure}, SleighPose},
+    team::{panel::{self, Button, Dash, Figure}, Animal, SleighPose},
     autopilot::{Autopilot, Routine, World},
     camera::Camera,
     flight::{self, Controls, Flight, View},
@@ -62,6 +62,8 @@ enum Choice {
     Home,
     Language,
     Music,
+    /// Renos o caballos.
+    Team,
     /// Solo con un control conectado.
     Invert,
     Rumble,
@@ -158,6 +160,7 @@ pub struct Game {
     pub rumble: bool,
     /// Música encendida.
     pub music: bool,
+    pub animal: Animal,
     proj: Projection,
     jump: Option<Jump>,
     title: Option<Title>,
@@ -218,6 +221,7 @@ impl Game {
             menu: None,
             show_hud: start.hud,
             music: start.music && start.audio,
+            animal: start.animal,
             proj,
             jump: None,
             title: start.title.then(|| Title { items: Self::choices(true, false), sel: 0, intro: true }),
@@ -316,6 +320,10 @@ impl Game {
         }
     }
 
+    fn swap_team(&mut self) {
+        self.animal = if self.animal == Animal::Horse { Animal::Reindeer } else { Animal::Horse };
+    }
+
     /// Acción de un guion de captura, como si se oprimiera la tecla.
     pub fn act(&mut self, what: &str) -> bool {
         let menu = self.menu.is_some();
@@ -334,6 +342,7 @@ impl Game {
             "piloto" => self.auto = !self.auto,
             "manual" => self.auto = false,
             "rutina" => self.next_routine(),
+            "tiro" => self.swap_team(),
             "vista" => self.view = self.view.next(),
             w if w.starts_with("palanca=") => match w[8..].parse() {
                 Ok(f) => self.set_lever(f),
@@ -355,7 +364,7 @@ impl Game {
 
     fn choices(intro: bool, pad: bool) -> Vec<Choice> {
         use Choice::*;
-        let mut all = if intro { vec![Deliver, Destinations, Free, Moon, Language, Music, Screen, Credits, Quit] } else { vec![Resume, Destinations, Moon, Home, Language, Music, Screen, Credits, Quit] };
+        let mut all = if intro { vec![Deliver, Destinations, Free, Moon, Team, Language, Music, Screen, Credits, Quit] } else { vec![Resume, Destinations, Moon, Home, Team, Language, Music, Screen, Credits, Quit] };
         if pad {
             let at = all.len() - 3;
             all.splice(at..at, [Invert, Rumble]);
@@ -409,6 +418,7 @@ impl Game {
             Choice::Home => t("Volver al Polo Norte", "Back to the North Pole").into(),
             Choice::Language => t("Idioma: español", "Language: English").into(),
             Choice::Music => format!("{}: {}", t("Música", "Music"), if lang::english() && !self.music { "off" } else { on(self.music) }),
+            Choice::Team => if self.animal == Animal::Horse { t("Tiro: caballos", "Team: horses") } else { t("Tiro: renos", "Team: reindeer") }.into(),
             Choice::Invert => if self.invert { t("Palanca: empujar sube", "Stick: push to climb") } else { t("Palanca: empujar baja", "Stick: push to dive") }.into(),
             Choice::Rumble => format!("{}: {}", t("Vibración", "Rumble"), if lang::english() && !self.rumble { "off" } else { on(self.rumble) }),
             Choice::Screen => t("Pantalla completa", "Full screen").into(),
@@ -498,6 +508,7 @@ impl Game {
                 self.relabel = true;
             }
             Choice::Music => self.music = !self.music,
+            Choice::Team => self.swap_team(),
             Choice::Invert => self.invert = !self.invert,
             Choice::Rumble => self.rumble = !self.rumble,
             Choice::Screen => self.ask = Some(Ask::Screen),
@@ -887,6 +898,7 @@ impl Game {
             let ground = |x: f64, z: f64| if outer { None } else { terrain.height_at(x, z) };
             renderer.ufos.update(queue, self.camera().pos, p, zone, &ground, dt, time);
         }
+        renderer.team.animal = self.animal;
         renderer.team.dash = self.dash(renderer);
         self.places.update(self.flight.pose.pos);
         let gap = |m: f64| match (m / 1000.0) as u64 {

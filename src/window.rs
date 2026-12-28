@@ -112,6 +112,10 @@ impl App {
         let surface = self.instance.create_surface(window.clone())?;
         let (adapter, gpu) = pollster::block_on(crate::request_gpu(&self.instance, Some(&surface)))?;
         let size = window.inner_size();
+        // Sin tarjeta gráfica todo lo dibuja el procesador: empezar por lo más ligero.
+        if self.quality.auto && adapter.get_info().device_type == wgpu::DeviceType::Cpu {
+            self.quality.level = LEVELS.len() - 1;
+        }
         let caps = surface.get_capabilities(&adapter);
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))

@@ -62,6 +62,8 @@ pub struct Start {
     pub view: flight::View,
     pub fov: f32,
     pub show_team: bool,
+    /// Quién tira del trineo.
+    pub animal: team::Animal,
     /// Con --agl: ojos y objetivo dados como altura sobre el terreno.
     pub above_ground: Option<(DVec3, DVec3)>,
     /// Altura sobre el terreno del vuelo de prueba (m).
@@ -135,6 +137,7 @@ struct Args {
     bench: bool,
     view: flight::View,
     show_team: bool,
+    animal: team::Animal,
     agl: bool,
     routine: Option<autopilot::Routine>,
     manual: bool,
@@ -221,7 +224,8 @@ Trineo y cámara:
                               (metros; +X este, +Z sur, Y = altitud sobre el mar)
   --view VISTA                asiento (por omisión), detras, lado o frente
   --fov GRADOS                campo de visión vertical (60)
-  --no-team                   oculta renos y trineo
+  --tiro renos|caballos       quién tira del trineo (también en el menú)
+  --no-team                   oculta el tiro y el trineo
   --alt METROS                altura inicial sobre el terreno sin --pos (380)
   --agl                       la Y de --pos y --look es altura sobre el terreno (solo --capture)
 
@@ -237,7 +241,7 @@ produce siempre el mismo resultado):
   --frames N --fps N --size ANCHOxALTO --cloud-steps N
   --fur N                 multiplica las capas de pelo de los renos (2 en video)
   --guion S:ACCION,...    acciones en ciertos segundos: arriba, abajo, enter, esc, destinos,
-                          aterrizar, piloto, manual, rutina, vista, creditos, luna (o de
+                          aterrizar, piloto, manual, rutina, vista, tiro, creditos, luna (o de
                           regreso), ovni, palanca=0..1, soltar
   --bench                 con --capture: mide ms por cuadro sin escribir archivos";
 
@@ -254,6 +258,7 @@ Main options (run with --lang es for the full list, in Spanish):
   --lat D --lon D         any place, in degrees
   --utc YYYY-MM-DDTHH:MM  date and time
   --manual                start with manual controls
+  --tiro reindeer|horses  who pulls the sleigh (also in the menu)
   --quality auto|alta|media|baja
   --no-music  --no-audio  --volume 0..2
   --video FILE.mp4 --seconds N --size WxH   render a video (needs ffmpeg)";
@@ -269,6 +274,7 @@ fn parse_args() -> Result<Args> {
         bench: false,
         view: flight::View::Seat,
         show_team: true,
+        animal: team::Animal::Reindeer,
         agl: false,
         routine: None,
         manual: false,
@@ -331,6 +337,11 @@ fn parse_args() -> Result<Args> {
             "--bench" => a.bench = true,
             "--view" => a.view = flight::View::parse(&val()?).context("--view espera asiento, detras, lado o frente")?,
             "--no-team" => a.show_team = false,
+            "--tiro" => a.animal = match val()?.as_str() {
+                "renos" | "reindeer" => team::Animal::Reindeer,
+                "caballos" | "horses" => team::Animal::Horse,
+                _ => anyhow::bail!("--tiro espera renos o caballos"),
+            },
             "--agl" => a.agl = true,
             "--routine" => a.routine = Some(autopilot::Autopilot::parse(&val()?).context("--routine espera reparto, rasante, nubes, aterrizaje o viaje")?),
             "--manual" => a.manual = true,
@@ -417,7 +428,7 @@ fn main() -> Result<()> {
     // Con --pos los ojos del pasajero quedan justo ahí, mirando hacia --look.
     let eyes = args.pos.map(|eye| (eye, args.look.unwrap_or(eye + DVec3::new(0.0, 0.0, -1.0))));
     let sleigh = eyes.map(|(eye, look)| flight::sleigh_at(eye, look));
-    let start = Start { sleigh, view: args.view, fov: args.fov.to_radians(), show_team: args.show_team, above_ground: eyes.filter(|_| args.agl),
+    let start = Start { sleigh, view: args.view, fov: args.fov.to_radians(), show_team: args.show_team, animal: args.animal, above_ground: eyes.filter(|_| args.agl),
         altitude: args.alt,
         routine: args.routine,
         manual: args.manual,

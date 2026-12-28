@@ -1,12 +1,5 @@
 // Carátulas, agujas y letras del tablero: calcas con alfa premultiplicado
 // sobre el metal. Cada una trae su propia luz de fondo.
-struct Team {
-    bones: array<mat4x4<f32>, 250>,
-    info: array<vec4<f32>, 10>,
-    lights: array<vec4<f32>, 3>,
-    flow: vec4<f32>,
-};
-@group(1) @binding(0) var<uniform> U: Team;
 @group(2) @binding(0) var atlas: texture_2d<f32>;
 @group(2) @binding(1) var atlas_samp: sampler;
 
@@ -22,7 +15,7 @@ struct VsOut {
 @vertex
 fn vs(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>,
       @location(3) tint: vec4<f32>, @location(4) mat: vec2<f32>) -> VsOut {
-    let m = U.bones[200];
+    let m = U.bones[8u * BONES];
     var o: VsOut;
     o.rel = (m * vec4<f32>(pos, 1.0)).xyz;
     o.pos = G.view_proj * vec4<f32>(o.rel, 1.0);

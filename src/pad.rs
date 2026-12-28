@@ -314,6 +314,7 @@ mod tests {
             view: crate::flight::View::Seat,
             fov: 1.0,
             show_team: true,
+            animal: crate::team::Animal::Reindeer,
             above_ground: None,
             altitude: 400.0,
             routine: None,

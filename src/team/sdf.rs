@@ -257,7 +257,7 @@ pub fn tube(verts: &mut Vec<SkinVertex>, idx: &mut Vec<u32>, path: &[Vec3], radi
     for i in 0..rings {
         for s in 0..sides {
             let at = |ring: usize, side: usize| base + ((ring % n) * sides + side % sides) as u32;
-            idx.extend([at(i, s), at(i + 1, s), at(i, s + 1), at(i, s + 1), at(i + 1, s), at(i + 1, s + 1)]);
+            idx.extend([at(i, s), at(i, s + 1), at(i + 1, s), at(i, s + 1), at(i + 1, s + 1), at(i + 1, s)]);
         }
     }
 }

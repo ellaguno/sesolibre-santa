@@ -58,7 +58,7 @@ fn thanks() -> [(&'static str, &'static str); 13] {
         (t("Instrumentos", "Instruments"), "VSCO 2 CE, Sam Gossner, Versilian Studios"),
         (t("Villancicos", "Carols"), t("de dominio público, con arreglos propios", "public domain, arranged for this game")),
         (t("Letra", "Typeface"), "Fontdiner Swanky, Font Diner"),
-        (t("Santa, elfos y alien", "Santa, elves and alien"), t("imágenes hechas con Gemini, de Google", "images made with Google Gemini")),
+        (t("Santa, elfos, alien y caballo", "Santa, elves, alien and horse"), t("imágenes hechas con Gemini, de Google", "images made with Google Gemini")),
         (t("Hecho en Rust con", "Made in Rust with"), "wgpu · winit · glam · cpal · gilrs · ureq"),
         (t("y también", "and also"), "lewton · png · ab_glyph · bytemuck · sys-locale"),
     ]

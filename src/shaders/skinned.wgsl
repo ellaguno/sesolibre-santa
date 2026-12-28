@@ -1,15 +1,5 @@
 // Mallas con esqueleto: renos (con pelaje por capas), trineo y correas.
-const BONES: u32 = 25u;
-const BODIES: u32 = 10u;
 const MAX_FUR: f32 = 0.12;
-
-struct Team {
-    bones: array<mat4x4<f32>, 250>, // BODIES * BONES, ya relativas a la cámara
-    info: array<vec4<f32>, 10>,     // x capas de pelo, y tinte, z semilla
-    lights: array<vec4<f32>, 3>,    // faroles y tablero: xyz relativo a la cámara, w intensidad
-    flow: vec4<f32>,                // hacia dónde se peina el pelo (viento + gravedad)
-};
-@group(1) @binding(0) var<uniform> U: Team;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -78,28 +68,12 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
 
     let n = normalize(in.normal);
     let v = normalize(-in.rel);
-    let world_y = in.rel.y + G.cam_pos.y;
-    let moon = ship_light(world_y);
-    let l = G.moon_dir.xyz;
-
-    // Luz envolvente para el pelo, directa para lo duro.
     let furry = step(0.0005, in.mat.z);
-    let ndl = mix(max(dot(n, l), 0.0), max(dot(n, l) * 0.65 + 0.35, 0.0), furry);
-    let sky = sample_sky(normalize(n + vec3<f32>(0.0, 1.2, 0.0))) * (0.55 + 0.45 * (n.y * 0.5 + 0.5));
-    var light = moon * ndl / PI + sky * 1.7;
-
-    // Faroles del trineo: luz cálida que cae con la distancia.
-    var spec = vec3<f32>(0.0);
-    let warm = vec3<f32>(1.0, 0.52, 0.2);
-    for (var i = 0; i < 3; i++) {
-        let to = U.lights[i].xyz - in.rel;
-        let d2 = dot(to, to);
-        let ld = to / sqrt(d2);
-        let fall = U.lights[i].w / (d2 + 0.15);
-        light += warm * fall * mix(max(dot(n, ld), 0.0), max(dot(n, ld) * 0.6 + 0.4, 0.0), furry) / PI;
-        spec += warm * fall * pow(max(dot(n, normalize(ld + v)), 0.0), 60.0) * 0.6;
-    }
-    spec += moon * pow(max(dot(n, normalize(l + v)), 0.0), 90.0) * 1.2;
+    let lit = team_light(in.rel, n, v, furry);
+    let light = lit.light;
+    var spec = lit.spec;
+    let l = G.moon_dir.xyz;
+    let moon = ship_light(in.rel.y + G.cam_pos.y);
     // Reflejo del cielo en lo lustroso (laca, cascabeles, ojos).
     let fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
     spec += sample_sky(reflect(-v, n)) * fres * 1.5;
