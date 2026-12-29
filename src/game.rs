@@ -12,7 +12,7 @@ use crate::{
     lang::{self, t},
     space::{self, Heavens},
     ufo,
-    team::{panel::{self, Button, Dash, Figure}, Animal, SleighPose},
+    team::{panel::{self, Button, Dash, Figure}, Animal, King, SleighPose},
     autopilot::{Autopilot, Routine, World},
     camera::Camera,
     flight::{self, Controls, Flight, View},
@@ -63,8 +63,10 @@ enum Choice {
     Home,
     Language,
     Music,
-    /// Renos o caballos.
+    /// Renos, caballos o Reyes Magos.
     Team,
+    /// Con qué rey se va; solo con los Reyes.
+    King,
     /// Solo con un control conectado.
     Invert,
     Rumble,
@@ -162,6 +164,8 @@ pub struct Game {
     /// Música encendida.
     pub music: bool,
     pub animal: Animal,
+    /// El último rey elegido.
+    king: King,
     /// La estrella que va delante de los Reyes.
     guide: Guide,
     proj: Projection,
@@ -225,10 +229,11 @@ impl Game {
             show_hud: start.hud,
             music: start.music && start.audio,
             animal: start.animal,
+            king: start.animal.rider().unwrap_or(King::Caspar),
             guide: Guide::new(),
             proj,
             jump: None,
-            title: start.title.then(|| Title { items: Self::choices(true, false), sel: 0, intro: true }),
+            title: start.title.then(|| Title { items: Self::choices(true, false, start.animal.mounted()), sel: 0, intro: true }),
             ask: None,
             relabel: false,
             anchor: (0.0, 0.0),
@@ -273,7 +278,7 @@ impl Game {
             cam.yaw -= 0.24;
             return cam;
         }
-        let mut cam = flight::camera(&self.flight.pose, self.view, self.head, self.fov, self.animal.mounted());
+        let mut cam = flight::camera(&self.flight.pose, self.view, self.head, self.fov, self.animal.rider());
         // La sacudida de un golpe, muy amortiguada fuera del asiento.
         let k = self.flight.shake * if self.view == View::Seat { 1.0 } else { 0.4 };
         cam.pitch += k * 0.05 * (self.clock * 31.0).sin();
@@ -333,9 +338,10 @@ impl Game {
     fn swap_team(&mut self) {
         self.animal = match self.animal {
             Animal::Reindeer => Animal::Horse,
-            Animal::Horse => Animal::Kings,
-            Animal::Kings => Animal::Reindeer,
+            Animal::Horse => Animal::Kings(self.king),
+            Animal::Kings(_) => Animal::Reindeer,
         };
+        self.refresh_title();
         // Cada quien sale de su casa: si se está posado en la otra, se cambia.
         let home = self.animal.home();
         let at_home = matches!(self.proj.world, geo::World::Pole | geo::World::Desert) && self.flight.grounded && self.flight.pose.pos.x.hypot(self.flight.pose.pos.z) < 300.0;
@@ -346,6 +352,14 @@ impl Game {
             if let Some(j) = self.jump.as_mut().filter(|_| self.title.is_some()) {
                 j.name.clear();
             }
+        }
+    }
+
+    /// Pasa al siguiente rey: se mira desde sus ojos y los otros dos van a los lados.
+    fn swap_king(&mut self) {
+        if let Some(k) = self.animal.rider() {
+            self.king = k.next();
+            self.animal = Animal::Kings(self.king);
         }
     }
 
@@ -368,6 +382,7 @@ impl Game {
             "manual" => self.auto = false,
             "rutina" => self.next_routine(),
             "tiro" => self.swap_team(),
+            "rey" => self.swap_king(),
             "vista" => self.view = self.view.next(),
             w if w.starts_with("palanca=") => match w[8..].parse() {
                 Ok(f) => self.set_lever(f),
@@ -387,9 +402,13 @@ impl Game {
 
     // -------------------------------------------------------- menú principal
 
-    fn choices(intro: bool, pad: bool) -> Vec<Choice> {
+    fn choices(intro: bool, pad: bool, mounted: bool) -> Vec<Choice> {
         use Choice::*;
         let mut all = if intro { vec![Deliver, Destinations, Free, Moon, Team, Language, Music, Screen, Credits, Quit] } else { vec![Resume, Destinations, Moon, Home, Team, Language, Music, Screen, Credits, Quit] };
+        if mounted {
+            let at = all.iter().position(|c| *c == Team).map_or(0, |i| i + 1);
+            all.insert(at, King);
+        }
         if pad {
             let at = all.len() - 3;
             all.splice(at..at, [Invert, Rumble]);
@@ -399,15 +418,21 @@ impl Game {
 
     pub fn open_title(&mut self) {
         self.menu = None;
-        self.title = Some(Title { items: Self::choices(false, self.pad.is_some()), sel: 0, intro: false });
+        self.title = Some(Title { items: Self::choices(false, self.pad.is_some(), self.animal.mounted()), sel: 0, intro: false });
     }
 
     /// Se conectó o desconectó un control: el menú muestra o quita sus opciones.
     pub fn set_pad(&mut self, pad: Option<Brand>) {
         self.pad = pad;
+        self.refresh_title();
+    }
+
+    /// Vuelve a armar el menú abierto, sin mover la selección.
+    fn refresh_title(&mut self) {
+        let (pad, mounted) = (self.pad.is_some(), self.animal.mounted());
         if let Some(m) = self.title.as_mut() {
             let was = m.items[m.sel];
-            m.items = Self::choices(m.intro, pad.is_some());
+            m.items = Self::choices(m.intro, pad, mounted);
             m.sel = m.items.iter().position(|c| *c == was).unwrap_or(0);
         }
     }
@@ -448,7 +473,13 @@ impl Game {
             Choice::Team => match self.animal {
                 Animal::Reindeer => t("Tiro: renos", "Team: reindeer"),
                 Animal::Horse => t("Tiro: caballos", "Team: horses"),
-                Animal::Kings => t("Tiro: Reyes Magos", "Team: Three Kings"),
+                Animal::Kings(_) => t("Tiro: Reyes Magos", "Team: Three Kings"),
+            }
+            .into(),
+            Choice::King => match self.king {
+                King::Caspar => t("Rey: Gaspar, dromedario", "King: Caspar, camel"),
+                King::Melchior => t("Rey: Melchor, caballo", "King: Melchior, horse"),
+                King::Balthazar => t("Rey: Baltasar, elefante", "King: Balthazar, elephant"),
             }
             .into(),
             Choice::Invert => if self.invert { t("Palanca: empujar sube", "Stick: push to climb") } else { t("Palanca: empujar baja", "Stick: push to dive") }.into(),
@@ -463,7 +494,8 @@ impl Game {
     fn title_grid(&self, w: f32, h: f32) -> Option<(f32, f32, [f32; 4])> {
         let m = self.title.as_ref()?;
         let s = (h / 300.0).round().max(1.0);
-        let line = 15.0 * s;
+        // Con muchas opciones los renglones se juntan, para no tapar el título.
+        let line = if m.intro { (15.0 * s).min((h * 0.66 - 28.0 * s) / m.items.len() as f32) } else { 15.0 * s };
         let (pw, ph) = (190.0 * s, m.items.len() as f32 * line + 16.0 * s);
         let y = if m.intro { h * 0.34 } else { (h - ph) * 0.5 };
         Some((s, line, [if m.intro { w * 0.06 } else { (w - pw) * 0.5 }, y.min(h - ph - 12.0 * s), pw, ph]))
@@ -541,6 +573,7 @@ impl Game {
             }
             Choice::Music => self.music = !self.music,
             Choice::Team => self.swap_team(),
+            Choice::King => self.swap_king(),
             Choice::Invert => self.invert = !self.invert,
             Choice::Rumble => self.rumble = !self.rumble,
             Choice::Screen => self.ask = Some(Ask::Screen),

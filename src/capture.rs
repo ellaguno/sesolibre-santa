@@ -71,7 +71,7 @@ pub fn run(job: &Job) -> Result<()> {
     if let Some((mut eye, mut look)) = job.start.above_ground {
         // Cargar la zona para conocer el relieve y recolocar sobre él.
         eye.y += 2000.0;
-        renderer.settle(&gpu.device, &gpu.queue, &flight::camera(&flight::sleigh_at(eye, look), job.start.view, (0.0, 0.0), job.start.fov, job.start.animal.mounted()));
+        renderer.settle(&gpu.device, &gpu.queue, &flight::camera(&flight::sleigh_at(eye, look), job.start.view, (0.0, 0.0), job.start.fov, job.start.animal.rider()));
         eye.y += renderer.terrain.height_at(eye.x, eye.z).unwrap_or(0.0) as f64 - 2000.0;
         look.y += renderer.terrain.height_at(look.x, look.z).unwrap_or(0.0) as f64;
         start_pose = Some(flight::sleigh_at(eye, look));

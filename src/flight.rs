@@ -311,8 +311,9 @@ impl Flight {
 }
 
 /// Cámara para una vista. `look` es el giro libre de la cabeza (yaw, pitch) en el asiento.
-pub fn camera(s: &SleighPose, view: View, look: (f32, f32), fov_y: f32, mounted: bool) -> Camera {
-    let mut cam = Camera::new(s.to_world(if mounted { crate::team::RIDER } else { sleigh::EYE }), s.yaw + look.0, s.pitch - 0.07 + look.1);
+pub fn camera(s: &SleighPose, view: View, look: (f32, f32), fov_y: f32, rider: Option<crate::team::King>) -> Camera {
+    let mounted = rider.is_some();
+    let mut cam = Camera::new(s.to_world(rider.map_or(sleigh::EYE, |k| k.eye())), s.yaw + look.0, s.pitch - 0.07 + look.1);
     if mounted {
         // La mirada más baja, para ver el cuello del animal.
         cam.pitch -= 0.06;

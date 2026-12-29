@@ -3,9 +3,10 @@
 *[English](README.md)*
 
 Un vuelo de Nochebuena en el trineo de Santa, en primera persona, sobre ciudades
-y montañas reales. Todo está programado: el motor gráfico, los renos, la música y
-las ciudades se generan en el momento, sin motores de juego. La única excepción es la
-figura de Santa de las vistas exteriores, los elfos y el alien, imágenes hechas con IA generativa.
+y montañas reales. El motor gráfico, la música y las ciudades están programados y se
+generan en el momento, sin motores de juego. Los animales y los Reyes Magos son modelos 3D
+hechos con ayuda de IA generativa, igual que las imágenes de Santa en las vistas exteriores,
+los elfos y el alien.
 
 | | |
 |---|---|
@@ -14,6 +15,9 @@ figura de Santa de las vistas exteriores, los elfos y el alien, imágenes hechas
 
 - Arranca en la aldea de Santa en el Polo Norte, con elfos, taller y auroras, y un menú
   para elegir qué hacer y a dónde ir.
+- Tiran del trineo renos o caballos, o se va a lomo con los Reyes Magos: se escoge a Melchor
+  en su caballo, a Gaspar en su dromedario o a Baltasar en su elefante, y se sigue a la
+  estrella del campamento en el desierto hasta Belén.
 - Cielo con las estrellas y la luna en su posición real para la fecha y el lugar.
 - Relieve, calles y edificios del mundo entero, a partir de mapas abiertos.
 - Se puede subir al espacio, ver la Tierra completa, llegar a la Luna y posarse entre
@@ -157,4 +161,5 @@ El código se publica con licencia [Apache 2.0](LICENSE).
 - **Tipografía**: [Fontdiner Swanky](https://fonts.google.com/specimen/Fontdiner+Swanky), Font
   Diner, Apache 2.0 ([licencia](assets/FontdinerSwanky-LICENCIA.txt)).
 - **Figuras de Santa, los elfos y el alien**: imágenes aportadas por el autor, generadas con Gemini.
+- **Animales y Reyes Magos**: modelos 3D generados con Tripo a partir de imágenes hechas con IA.
 - **Villancicos**: de dominio público, con arreglos propios.

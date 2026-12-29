@@ -3,9 +3,9 @@
 *[Español](README.es.md)* · Spanish title: *Trineo Nocturno*
 
 A first-person Christmas Eve flight in Santa's sleigh over real cities and mountains.
-Everything is programmed: the renderer, the reindeer, the music and the cities are
-generated on the spot, with no game engine. The only exceptions are the figure of Santa
-in the outside views, the elves and the alien, which are images made with generative AI.
+The renderer, the music and the cities are programmed and generated on the spot, with no
+game engine. The animals and the Three Kings are 3D models made with the help of generative
+AI, and so are the images of Santa in the outside views, the elves and the alien.
 
 | | |
 |---|---|
@@ -14,6 +14,9 @@ in the outside views, the elves and the alien, which are images made with genera
 
 - It starts at Santa's village at the North Pole, with elves, a workshop and auroras, and
   a menu to choose what to do and where to go.
+- Reindeer or horses pull the sleigh, or you ride with the Three Kings: pick Melchior on his
+  horse, Caspar on his dromedary or Balthazar on his elephant, and follow the star from the
+  desert camp to Bethlehem.
 - A sky with the stars and the Moon in their real position for the date and place.
 - Terrain, streets and buildings of the whole world, from open maps.
 - You can climb into space, see the whole Earth, reach the Moon and land among its
@@ -160,4 +163,5 @@ The code is released under the [Apache 2.0](LICENSE) license.
   Diner, Apache 2.0 ([license](assets/FontdinerSwanky-LICENCIA.txt)).
 - **Figures of Santa, the elves and the alien**: images provided by the author, generated
   with Gemini.
+- **Animals and the Three Kings**: 3D models generated with Tripo from AI-made images.
 - **Carols**: in the public domain, with arrangements made for this game.

@@ -227,6 +227,7 @@ Trineo y cámara:
   --view VISTA                asiento (por omisión), detras, lado o frente
   --fov GRADOS                campo de visión vertical (60)
   --tiro renos|caballos|reyes quién tira del trineo, o a lomo con los Reyes Magos
+                              (melchor, gaspar o baltasar para ir con uno en particular)
   --no-team                   oculta el tiro y el trineo
   --alt METROS                altura inicial sobre el terreno sin --pos (380)
   --agl                       la Y de --pos y --look es altura sobre el terreno (solo --capture)
@@ -243,7 +244,7 @@ produce siempre el mismo resultado):
   --frames N --fps N --size ANCHOxALTO --cloud-steps N
   --fur N                 detalle de los animales: 0.5 mínimo, 0.9 medio, 1 completo
   --guion S:ACCION,...    acciones en ciertos segundos: arriba, abajo, enter, esc, destinos,
-                          aterrizar, piloto, manual, rutina, vista, tiro, creditos, luna (o de
+                          aterrizar, piloto, manual, rutina, vista, tiro, rey, creditos, luna (o de
                           regreso), ovni, palanca=0..1, soltar
   --bench                 con --capture: mide ms por cuadro sin escribir archivos";
 
@@ -261,6 +262,7 @@ Main options (run with --lang es for the full list, in Spanish):
   --utc YYYY-MM-DDTHH:MM  date and time
   --manual                start with manual controls
   --tiro reindeer|horses|kings  who pulls the sleigh, or ride with the Three Kings
+                          (melchior, caspar or balthazar to pick one)
   --quality auto|alta|media|baja
   --no-music  --no-audio  --volume 0..2
   --video FILE.mp4 --seconds N --size WxH   render a video (needs ffmpeg)";
@@ -342,8 +344,10 @@ fn parse_args() -> Result<Args> {
             "--tiro" => a.animal = match val()?.as_str() {
                 "renos" | "reindeer" => team::Animal::Reindeer,
                 "caballos" | "horses" => team::Animal::Horse,
-                "reyes" | "kings" => team::Animal::Kings,
-                _ => anyhow::bail!("--tiro espera renos, caballos o reyes"),
+                "reyes" | "kings" | "gaspar" | "caspar" => team::Animal::Kings(team::King::Caspar),
+                "melchor" | "melchior" => team::Animal::Kings(team::King::Melchior),
+                "baltasar" | "balthazar" => team::Animal::Kings(team::King::Balthazar),
+                _ => anyhow::bail!("--tiro espera renos, caballos, reyes, melchor, gaspar o baltasar"),
             },
             "--agl" => a.agl = true,
             "--routine" => a.routine = Some(autopilot::Autopilot::parse(&val()?).context("--routine espera reparto, rasante, nubes, aterrizaje o viaje")?),
@@ -363,7 +367,9 @@ fn parse_args() -> Result<Args> {
             "--luna" => a.world = geo::World::Moon,
             "--oriente" => {
                 a.world = geo::World::Desert;
-                a.animal = team::Animal::Kings;
+                if !a.animal.mounted() {
+                    a.animal = team::Animal::Kings(team::King::Caspar);
+                }
             }
             "--lang" => lang::set_english(match val()?.as_str() {
                 "es" => false,
