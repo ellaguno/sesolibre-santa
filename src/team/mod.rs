@@ -20,6 +20,9 @@ const ANIMALS: usize = 8;
 /// Huesos por cuerpo: los del galope, dos más en la cola y cuatro en la trompa.
 const BONES: usize = 31;
 const BODIES: usize = 10;
+/// Los Reyes ocupan los lugares que deja libres el tiro.
+const KING_BODY: usize = 3;
+const SPINE: usize = 1;
 const SLEIGH_BODY: usize = 8;
 const RIBBON_BODY: usize = 9;
 const RIBBON_VERTS: usize = 6144;
@@ -34,9 +37,11 @@ pub enum Animal {
 }
 
 /// Ojos de quien monta el dromedario, en el espacio del trineo.
-pub const RIDER: Vec3 = Vec3::new(0.0, 3.06, 0.46);
+pub const RIDER: Vec3 = Vec3::new(0.0, 3.10, -0.10);
 /// Luz cálida que acompaña a cada animal de la caravana: dónde y cuánta.
 const LAMPS: [(Vec3, f32); 3] = [(Vec3::new(0.0, 3.2, -1.7), 0.35), (Vec3::new(0.9, 2.7, 0.6), 0.45), (Vec3::new(-1.9, 3.5, 0.6), 1.3)];
+/// Manos de cada rey de la caravana, a la derecha (la otra es su reflejo).
+const HANDS: [Vec3; 3] = [Vec3::new(0.146, 2.55, -0.30), Vec3::new(0.19, 1.76, -0.42), Vec3::new(0.176, 3.13, -0.30)];
 /// Los tres de los Reyes: su lugar en `Team::herds` y su sitio en la caravana (m).
 const CARAVAN: [(usize, Vec3); 3] = [(2, Vec3::ZERO), (1, Vec3::new(-3.6, 0.25, -5.0)), (3, Vec3::new(4.8, -0.35, -6.6))];
 
@@ -112,8 +117,10 @@ pub struct Team {
     /// Esperar a la malla detallada en vez de mostrar antes la mínima (captura).
     pub patient: bool,
     herds: [herd::Herd; 4],
-    /// Monturas de `CARAVAN`: vértices, índices, cuántos y dónde se atan las riendas.
-    saddles: Vec<(wgpu::Buffer, wgpu::Buffer, u32, Vec3)>,
+    /// Los Reyes, en el orden de `CARAVAN`.
+    kings: [herd::Herd; 3],
+    /// Monturas de `CARAVAN`: vértices, índices y cuántos.
+    saddles: Vec<(wgpu::Buffer, wgpu::Buffer, u32)>,
     herd_pipelines: [wgpu::RenderPipeline; 2],
     /// Filas con la malla detallada.
     detailed_rows: usize,
@@ -189,6 +196,7 @@ impl Team {
         let ribbon_pipeline = pipeline(device, spec(None));
 
         let herds = [&herd::REINDEER, &herd::HORSE, &herd::CAMEL, &herd::ELEPHANT].map(|s| herd::Herd::new(device, s));
+        let kings = [&herd::CASPAR, &herd::MELCHIOR, &herd::BALTHAZAR].map(|s| herd::Herd::new(device, s));
         let herd_module = shader(device, "animales", concat!(include_str!("../shaders/team_common.wgsl"), include_str!("../shaders/herd.wgsl")), true);
         let herd_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Uint8x4, 3 => Unorm8x4, 4 => Unorm16x2];
         let herd_buffers = [Some(wgpu::VertexBufferLayout {
@@ -245,14 +253,15 @@ impl Team {
         });
         let saddles = [&saddle::CAMEL, &saddle::HORSE, &saddle::ELEPHANT]
             .map(|s| {
-                let (v, i, horn) = saddle::build(s);
-                (buf("montura", bytemuck::cast_slice(&v), wgpu::BufferUsages::VERTEX), buf("montura", bytemuck::cast_slice(&i), wgpu::BufferUsages::INDEX), i.len() as u32, horn)
+                let (v, i, _) = saddle::build(s);
+                (buf("montura", bytemuck::cast_slice(&v), wgpu::BufferUsages::VERTEX), buf("montura", bytemuck::cast_slice(&i), wgpu::BufferUsages::INDEX), i.len() as u32)
             })
             .into();
         Self {
             animal: Animal::Reindeer,
             patient: false,
             herds,
+            kings,
             saddles,
             herd_pipelines,
             detailed_rows: 4,
@@ -308,6 +317,13 @@ impl Team {
                 h.prepare(&self.device, queue, self.detailed_rows > 0, self.patient);
             } else {
                 h.release();
+            }
+        }
+        for (i, k) in self.kings.iter_mut().enumerate() {
+            if self.animal.mounted() {
+                k.prepare(&self.device, queue, self.detailed_rows > if i == 0 { 0 } else { 2 }, self.patient);
+            } else {
+                k.release();
             }
         }
         if self.animal.mounted() {
@@ -427,7 +443,7 @@ impl Team {
         let stride = s.air.max((s.speed / 14.0).min(1.0));
         let bend_yaw = (s.yaw_rate / s.speed.max(10.0)).clamp(-0.035, 0.035);
         let bend_pitch = (s.pitch_rate / s.speed.max(10.0)).clamp(-0.03, 0.03);
-        let leather = Material { color: Vec3::new(0.10, 0.02, 0.015), gloss: 0.3, emissive: 0.0 };
+        let leather = Material { color: Vec3::new(0.10, 0.02, 0.015), gloss: 0.04, emissive: 0.0 };
         let mut verts: Vec<SkinVertex> = Vec::new();
         for (i, (k, place)) in CARAVAN.into_iter().enumerate() {
             let herd = &self.herds[k];
@@ -443,25 +459,32 @@ impl Team {
             let sway = Quat::from_rotation_z(0.04 * own * (time * 0.6 + seed).sin()) * Quat::from_rotation_y(0.05 * own * (time * 0.35 + seed * 2.0).sin());
             let model = Mat4::from_rotation_translation(rot * sway, origin);
             self.phases[i] = (self.phases[i] + dt * (1.55 + 0.45 * effort) * herd.species.rate * (0.25 + 0.75 * stride)).fract();
-            let skin = herd.pose(&Gait { phase: self.phases[i], effort, stride, time, seed });
+            let gait = Gait { phase: self.phases[i], effort, stride, time, seed };
+            let skin = herd.pose(&gait);
             for (b, m) in skin.iter().enumerate() {
                 u.bones[i * BONES + b] = (model * *m).to_cols_array_2d();
             }
             u.info[i] = [0.0, [1.0, 1.0, 1.25][i], seed, 0.16];
+            // Desde los ojos de Gaspar no se ve su propia cabeza.
+            let inside = i == 0 && rel(s.to_world(RIDER)).length() < 0.35;
+            let king = self.kings[i].ride(skin[SPINE], &gait, s.pitch, inside);
+            for (b, m) in king.iter().enumerate() {
+                u.bones[(KING_BODY + i) * BONES + b] = (model * *m).to_cols_array_2d();
+            }
+            u.info[KING_BODY + i] = [0.0, 1.0, seed, 0.16];
             let flicker = 1.0 + 0.05 * (time * 9.0 + seed).sin() + 0.04 * (time * 23.0 + seed).sin();
             u.lights[i] = model.transform_point3(LAMPS[i].0).extend(LAMPS[i].1 * flicker).to_array();
-            // Riendas: de cada carrillo a la perilla, por el costado del cuello.
+            // Riendas: de cada carrillo a las manos del rey, por el costado del cuello.
             const HEAD: usize = 5;
-            const SPINE: usize = 1;
             let cheek = [Vec3::new(0.12, 1.86, -1.72), Vec3::new(0.09, 1.38, -1.12), Vec3::new(0.62, 2.10, -1.72)][i];
-            let horn = (model * skin[SPINE]).transform_point3(self.saddles[i].3);
             for sx in [1.0, -1.0] {
+                let hand = (model * king[1]).transform_point3(HANDS[i] * Vec3::new(sx, 1.0, 1.0));
                 let bit = (model * skin[HEAD]).transform_point3(Vec3::new(cheek.x * sx, cheek.y, cheek.z));
                 let n = 14;
-                let p: Vec<Vec3> = (0..=n).map(|k| k as f32 / n as f32).map(|t| bit.lerp(horn, t) + rot * Vec3::new(sx * 0.75 * t * (1.0 - t), -0.25 * 4.0 * t * (1.0 - t), 0.0)).collect();
+                let p: Vec<Vec3> = (0..=n).map(|k| k as f32 / n as f32).map(|t| bit.lerp(hand, t) + rot * Vec3::new(sx * 0.75 * t * (1.0 - t), -0.25 * 4.0 * t * (1.0 - t), 0.0)).collect();
                 for w in p.windows(2) {
                     let mid = (w[0] + w[1]) * 0.5;
-                    let edge = (w[1] - w[0]).cross(mid).normalize_or_zero() * 0.012;
+                    let edge = (w[1] - w[0]).cross(mid).normalize_or_zero() * 0.009;
                     let v = |p: Vec3| sdf::vertex(p, (-mid).normalize_or_zero(), [0; 4], [255, 0, 0, 0], &leather);
                     verts.extend([v(w[0] - edge), v(w[0] + edge), v(w[1] - edge), v(w[1] - edge), v(w[0] + edge), v(w[1] + edge)]);
                 }
@@ -480,7 +503,7 @@ impl Team {
     fn draw_caravan(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(1, &self.bind, &[]);
-        for (i, (vbuf, ibuf, n, _)) in self.saddles.iter().enumerate() {
+        for (i, (vbuf, ibuf, n)) in self.saddles.iter().enumerate() {
             pass.set_vertex_buffer(0, vbuf.slice(..));
             pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..*n, 0, i as u32..i as u32 + 1);
@@ -489,6 +512,7 @@ impl Team {
         let full = |i: usize| self.detailed_rows > if i == 0 { 0 } else { 2 };
         for (i, (k, _)) in CARAVAN.into_iter().enumerate() {
             self.herds[k].draw(pass, &self.herd_pipelines, full(i), i as u32);
+            self.kings[i].draw(pass, &self.herd_pipelines, full(i), (KING_BODY + i) as u32);
         }
         pass.set_pipeline(&self.ribbon_pipeline);
         pass.set_vertex_buffer(0, self.ribbon_vbuf.slice(..));

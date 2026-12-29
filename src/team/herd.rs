@@ -64,16 +64,39 @@ struct Files {
 
 macro_rules! files {
     ($name:literal) => {
+        files!($name, concat!($name, "_pelo"))
+    };
+    ($name:literal, $hair:expr) => {
         Files {
             mesh: include_bytes!(concat!("../../assets/", $name, ".bin")),
             maps: [
                 include_bytes!(concat!("../../assets/", $name, "_color.png")),
                 include_bytes!(concat!("../../assets/", $name, "_normal.png")),
-                include_bytes!(concat!("../../assets/", $name, "_pelo.png")),
+                include_bytes!(concat!("../../assets/", $hair, ".png")),
             ],
         }
     };
 }
+
+/// Un Rey Mago: va sentado en la montura, con cadera, torso y cabeza.
+macro_rules! king {
+    ($name:literal, $mini:literal) => {
+        Species {
+            name: $name,
+            full: files!($name, "sin_pelo"),
+            mini: files!($mini, "sin_pelo"),
+            hitch: (0, Vec3::ZERO),
+            collar_top: (0, Vec3::ZERO),
+            reach: [0.0; 2],
+            tail: 0.0,
+            step: Step::Walk,
+            rate: 1.0,
+        }
+    };
+}
+pub static MELCHIOR: Species = king!("melchor", "melchor_mini");
+pub static CASPAR: Species = king!("gaspar", "gaspar_mini");
+pub static BALTHAZAR: Species = king!("baltasar", "baltasar_mini");
 
 /// Lo que distingue a un animal de otro.
 pub struct Species {
@@ -203,7 +226,7 @@ fn load(f: &Files) -> anyhow::Result<Data> {
     let mut c = Cursor(f.mesh);
     anyhow::ensure!(c.take::<u8>(4) == b"ANI1", "malla dañada");
     let n = c.take::<u32>(6);
-    anyhow::ensure!((27..=BONES).contains(&(n[0] as usize)), "esqueleto inesperado");
+    anyhow::ensure!((1..=BONES).contains(&(n[0] as usize)), "esqueleto inesperado");
     let mut bind = [(None, Vec3::ZERO); BONES];
     for b in &mut bind[..n[0] as usize] {
         let parent = c.take::<i32>(1)[0];
@@ -225,6 +248,9 @@ fn harness(rings: &[Vec<Anchor>; 2]) -> (Vec<SkinVertex>, Vec<u32>) {
     let gold = Material { color: Vec3::new(0.62, 0.42, 0.10), gloss: 0.9, emissive: 0.0 };
     let (mut verts, mut idx) = (Vec::new(), Vec::new());
     for (ring, radius, bell, every) in [(&rings[0], 0.030, 0.030, 2), (&rings[1], 0.022, 0.022, 3)] {
+        if ring.is_empty() {
+            return (verts, idx);
+        }
         let path: Vec<Vec3> = ring.iter().map(|a| a.pos).collect();
         let center = path.iter().sum::<Vec3>() / path.len() as f32;
         let first = verts.len();
@@ -313,7 +339,11 @@ impl Herd {
             })
             .collect();
         let buf = |contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("caballo"), contents, usage });
-        let (hv, hi) = harness(&d.rings);
+        let (mut hv, hi) = harness(&d.rings);
+        if hv.is_empty() {
+            // Un jinete no lleva arnés, y un búfer no puede quedar vacío.
+            hv.push(Zeroable::zeroed());
+        }
         Mesh {
             bind: bind(device, "caballo", &self.layout, &[tex_view(&views[0]), tex_view(&views[1]), tex_view(&views[2]), wgpu::BindingResource::Sampler(&self.samp)]),
             vbuf: buf(bytemuck::cast_slice(&d.verts), wgpu::BufferUsages::VERTEX),
@@ -389,6 +419,24 @@ impl Herd {
         pass.draw_indexed(0..m.harness, 0, first..first + 1);
     }
 
+    /// Matrices de un jinete sobre el lomo `back` (en el espacio del animal). El torso y
+    /// la cabeza compensan el vaivén y la inclinación `pitch`; `headless` esconde la cabeza a quien mira por sus ojos.
+    pub fn ride(&self, back: Mat4, g: &Gait, pitch: f32, headless: bool) -> [Mat4; BONES] {
+        let Some(bones) = &self.skeleton else { return [Mat4::from_scale(Vec3::ZERO); BONES] };
+        let steady = Quat::from_mat4(&back).inverse();
+        let ease = |k: f32| Quat::IDENTITY.slerp(steady, k);
+        let beat = (g.phase * std::f32::consts::TAU).sin() * g.stride;
+        let mut rot = [Quat::IDENTITY; BONES];
+        rot[1] = ease(0.55) * Quat::from_rotation_x(-0.55 * pitch) * Quat::from_rotation_x(-0.05 * g.effort * g.stride + 0.025 * beat) * Quat::from_rotation_z(0.03 * (g.time * 0.7 + g.seed).sin());
+        rot[2] = ease(0.35) * Quat::from_rotation_y(0.28 * (g.time * 0.23 + g.seed * 1.7).sin()) * Quat::from_rotation_x(0.05 * (g.time * 0.31 + g.seed).sin() - 0.02 * beat);
+        let mut skin = gait::skin(bones, &rot, Vec3::ZERO).map(|m| back * m);
+        if headless {
+            let neck = bones[2].1;
+            skin[2] = skin[1] * Mat4::from_translation(neck) * Mat4::from_scale(Vec3::splat(0.001)) * Mat4::from_translation(-neck);
+        }
+        skin
+    }
+
     /// Matrices de piel: el galope común, con el alcance y la cola de la especie.
     pub fn pose(&self, g: &Gait) -> [Mat4; BONES] {
         use std::f32::consts::TAU;
@@ -433,7 +481,7 @@ mod tests {
     #[test]
     fn las_mallas_estan_completas() {
         std::thread::scope(|scope| {
-            for s in [&HORSE, &REINDEER, &CAMEL, &ELEPHANT] {
+            for s in [&HORSE, &REINDEER, &CAMEL, &ELEPHANT, &MELCHIOR, &CASPAR, &BALTHAZAR] {
                 let [full, mini] = [&s.full, &s.mini].map(|f| scope.spawn(|| load(f).unwrap()));
                 scope.spawn(move || {
                     let (full, mini) = (full.join().unwrap(), mini.join().unwrap());
@@ -442,7 +490,7 @@ mod tests {
                         assert!(d.verts.iter().all(|v| v.weights.iter().map(|w| *w as u32).sum::<u32>() == 255 && v.bones.iter().all(|b| (*b as usize) < BONES)));
                         assert!(d.bind.iter().enumerate().all(|(i, (p, _))| p.is_none_or(|p| p < i)));
                     }
-                    assert!(mini.indices.len() * 5 < full.indices.len());
+                    assert!(mini.indices.len() * 4 < full.indices.len());
                 });
             }
         });

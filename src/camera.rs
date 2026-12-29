@@ -42,7 +42,7 @@ impl Camera {
             Vec4::new(r.z, u.z, -f.z, 0.0),
             Vec4::W,
         );
-        const NEAR: f32 = 0.5;
+        const NEAR: f32 = 0.12;
         let g = 1.0 / (self.fov_y * 0.5).tan();
         let proj = Mat4::from_cols(
             Vec4::new(g / aspect, 0.0, 0.0, 0.0),
